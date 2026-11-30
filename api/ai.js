@@ -245,9 +245,12 @@ export const resolveCompetitorResearchTarget = (query, businessName) => {
   const requested = String(query || '').trim();
   const ownBusiness = String(businessName || '').trim();
   if (!requested) return requested;
+  const normalizedRequest = requested
+    .replace(/ដៃគួ/g, 'ដៃគូ')
+    .replace(/ប្រកូដប្រជែង|ប្រគូដប្រជែង/g, 'ប្រកួតប្រជែង');
   if (ownBusiness && (
     /^(?:(?:please\s+)?(?:find|show|search(?:\s+for)?|research)\s+)?(?:my|our)?\s*competitors?(?:\s+(?:of|for)\s+(?:my|our)\s+business)?[.!?]*$/iu.test(requested)
-    || /^(?:(?:ស្វែងរក|រក|បង្ហាញ|ស្រាវជ្រាវ)\s*)?(?:ដៃគូ)?ប្រកួតប្រជែង(?:\s*(?:របស់|សម្រាប់)\s*(?:ខ្ញុំ|យើង|អាជីវកម្មខ្ញុំ))?[។!?]*$/u.test(requested)
+    || /^(?:(?:ស្វែងរក|រក|បង្ហាញ|ស្រាវជ្រាវ)\s*)?(?:ដៃគូ|គូ)?ប្រកួតប្រជែង(?:\s*(?:(?:របស់|សម្រាប់)\s*)?(?:ខ្ញុំ|យើង|អាជីវកម្មខ្ញុំ|អាជីវកម្មយើង|ក្រុមហ៊ុនយើង|ក្រុមហ៊ុនរបស់យើង))?[។!?]*$/u.test(normalizedRequest)
   )) return ownBusiness;
   // Khmer requests often contain an instruction followed by the actual
   // company name, e.g. "ស្វែងរកគូប្រកួតប្រជែងរបស់ Dating Cafe & Mart".
