@@ -34,6 +34,7 @@ const MB = 1024 * 1024;
 const TELEGRAM_MEDIA_LIMIT_MB = 47;
 const TELEGRAM_PHOTO_LIMIT_MB = 10;
 const DEMO_INLINE_MEDIA_LIMIT_MB = 3;
+const MAX_SCHEDULE_UPLOAD_MB = 48;
 const DEFAULT_CONTENT = '';
 const LOCAL_POSTS_KEY = 'demo_scheduled_posts';
 const UPLOAD_TIMEOUT_MESSAGE = 'Upload is taking too long. Please check your internet connection or use a smaller video.';
@@ -251,7 +252,8 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
   const [facebookConnectionLoading, setFacebookConnectionLoading] = useState(false);
   const [facebookConnectionError, setFacebookConnectionError] = useState('');
   const [facebookHandoffMessage, setFacebookHandoffMessage] = useState('');
-  const [telegramDestination, setTelegramDestination] = useState<{ ready: boolean; label: string } | null>(null);
+  const [telegramDestination, setTelegramDestination] = useState<{ ready: boolean; label: string; error?: string } | null>(null);
+  const [telegramCheckVersion, setTelegramCheckVersion] = useState(0);
   const [profileTikTokHandle, setProfileTikTokHandle] = useState('');
 
   useEffect(() => {
@@ -282,16 +284,16 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
         });
         const destination = await response.json();
         if (!response.ok) throw new Error(destination.error || 'Could not check Telegram.');
-        if (active) setTelegramDestination({ ready: destination.ready === true, label: destination.channelLabel || '' });
-      } catch {
-        if (active) setTelegramDestination({ ready: false, label: '' });
+        if (active) setTelegramDestination({ ready: destination.ready === true, label: destination.channelLabel || '', error: destination.error || '' });
+      } catch (error) {
+        if (active) setTelegramDestination({ ready: false, label: '', error: error instanceof Error ? error.message : 'Could not check Telegram.' });
       }
     };
     setTelegramDestination(null);
     void loadDestination();
     window.addEventListener('business-profile-updated', loadDestination);
     return () => { active = false; window.removeEventListener('business-profile-updated', loadDestination); };
-  }, [user?.uid, isModalOpen, platforms.includes('TELEGRAM')]);
+  }, [user?.uid, isModalOpen, platforms.includes('TELEGRAM'), telegramCheckVersion]);
 
   const loadFacebookPages = async () => {
     if (!user) return;
@@ -605,6 +607,9 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     if (!signatureResponse.ok || !signatureData.ok) {
       throw new Error(signatureData.error || 'Could not prepare the media upload.');
     }
+    if (file.size > Number(signatureData.maxBytes || MAX_SCHEDULE_UPLOAD_MB * MB)) {
+      throw new Error(`This file is ${formatFileSize(file.size)}. The upload limit is ${MAX_SCHEDULE_UPLOAD_MB} MB. Please choose or compress a smaller file.`);
+    }
 
     // Sending a multi-MB file directly to ImageKit (cross-origin, unlike the
     // same-origin calls above) is the step most exposed to a mid-upload network
@@ -753,7 +758,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     if (platforms.includes('TELEGRAM') && !isDemoMode && !telegramDestination?.ready) {
       setFormError(language === 'km'
         ? 'សូមពិនិត្យ Telegram bot និង channel ក្នុង Business Profile មុនកំណត់ពេលផុស។'
-        : 'Check the Telegram bot and channel in Business Profile before scheduling.');
+        : telegramDestination?.error || 'Check the Telegram bot and channel in Business Profile before scheduling.');
       return;
     }
 
@@ -857,6 +862,20 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     if (platforms.includes('FACEBOOK') && imageFile && imageFile.size > 10 * MB) {
       setFormError('Facebook Page photos must be under 10 MB. Choose a smaller image.');
       return;
+    }
+    if (!isDemoMode) {
+      const filesToUpload = [
+        ...(requiresVideo ? [videoFile] : []),
+        ...(platforms.includes('FACEBOOK') ? [imageFile] : []),
+        ...(platforms.includes('TELEGRAM') ? [effectiveTelegramMedia] : []),
+      ].filter((file): file is File => file !== null);
+      const oversizedFile = filesToUpload.find((file) => file.size > MAX_SCHEDULE_UPLOAD_MB * MB);
+      if (oversizedFile) {
+        setFormError(language === 'km'
+          ? `ឯកសារ ${oversizedFile.name} មានទំហំ ${formatFileSize(oversizedFile.size)}។ កម្រិត upload គឺ ${MAX_SCHEDULE_UPLOAD_MB} MB។ សូមបង្រួមវីដេអូ ឬជ្រើសឯកសារតូចជាងនេះ។`
+          : `The file ${oversizedFile.name} is ${formatFileSize(oversizedFile.size)}. The upload limit is ${MAX_SCHEDULE_UPLOAD_MB} MB. Please compress it or choose a smaller file.`);
+        return;
+      }
     }
 
     submittingRef.current = true;
@@ -1327,6 +1346,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
                         </p>
                       </div>
                       <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        {language === 'km' ? `ទំហំឯកសារអតិបរមា ${MAX_SCHEDULE_UPLOAD_MB} MB។ ` : `Maximum upload size: ${MAX_SCHEDULE_UPLOAD_MB} MB. `}
                         {imageFile
                           ? (language === 'km' ? 'រូបភាពនេះអាចកំណត់ផុសទៅ Facebook ឬ Telegram ដែលអ្នកបានជ្រើស។ TikTok និង YouTube ត្រូវការវីដេអូ។' : 'This image can be scheduled to the Facebook or Telegram destinations you select. TikTok and YouTube require a video.')
                           : (language === 'km' ? 'វីដេអូនេះប្រើរួមគ្នាសម្រាប់កន្លែងដែលបានជ្រើស។ ' : 'The selected destinations share this video. ')}
@@ -1574,9 +1594,13 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
                             ? (language === 'km' ? 'កំពុងពិនិត្យ Telegram channel…' : 'Checking Telegram channel…')
                             : telegramDestination.ready
                               ? `${language === 'km' ? 'ផុសទៅ Telegram channel របស់គណនីនេះ៖' : 'Posting to this account’s Telegram channel:'} ${telegramDestination.label}`
-                              : (language === 'km' ? 'សូមពិនិត្យ Telegram bot និង channel ក្នុង Business Profile។' : 'Check the Telegram bot and channel in Business Profile.')}
+                              : (telegramDestination.error || (language === 'km' ? 'សូមពិនិត្យ Telegram bot និង channel ក្នុង Business Profile។' : 'Check the Telegram bot and channel in Business Profile.'))}
                         </div>
                       )}
+                      {!isDemoMode && <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <button type="button" onClick={() => setTelegramCheckVersion(v => v + 1)} className="font-semibold text-sky-700 underline dark:text-sky-300">Test connection</button>
+                        {!telegramDestination?.ready && <span>Add your bot as a channel Administrator with Post Messages permission, then test again.</span>}
+                      </div>}
                       {!hasSharedVideoField && sharedVideoName && !telegramMediaFile && (
                         <p className="text-xs font-semibold text-sky-700 dark:text-sky-300">
                           {language === 'km' ? 'Telegram នឹងប្រើវីដេអូរួម៖ ' : 'Telegram will use the shared video: '}{sharedVideoName}

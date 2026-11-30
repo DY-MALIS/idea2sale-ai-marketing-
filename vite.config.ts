@@ -40,6 +40,7 @@ export default defineConfig(() => {
       },
     },
     test: {
+      include: ['tests/**/*.{test,spec}.{js,jsx,ts,tsx}'],
       setupFiles: ['./tests/offline-network.mjs'],
     },
     server: {

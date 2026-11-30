@@ -638,8 +638,7 @@ export const normalizeForKhmerSpeech = (text) => {
   ), String(text || ''));
   return spellOutNumbers(withWordsReplaced)
     .normalize('NFC')
-    // Khmer text often uses a zero-width space to mark word boundaries.
-    // Removing it joins adjacent words and makes TTS pronunciation less clear.
+    // Preserve Khmer word boundaries marked by U+200B as spaces for TTS.
     .replace(/\u200B/g, ' ')
     .replace(/[\u200C\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')

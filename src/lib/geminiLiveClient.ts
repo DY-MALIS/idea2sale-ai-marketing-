@@ -13,7 +13,7 @@
 const GEMINI_LIVE_WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 const MIC_SAMPLE_RATE = 16000;
 const PLAYBACK_SAMPLE_RATE = 24000;
-// At the requested 24 kHz capture rate this is about 43 ms of microphone
+// At a typical 48 kHz native capture rate this is about 21 ms of microphone
 // audio per callback, so the server can detect the end of speech promptly.
 const MIC_BUFFER_FRAMES = 1024;
 // Allow a brief window for an incoming transcript to identify an app-handled
@@ -290,7 +290,9 @@ export async function connectGeminiLive(
     if (closed) return;
     if (!ready) rejectConnect?.(error);
     cleanup();
-    if (!goneAway) handlers.onError?.(error);
+    // Before setup completes the rejected connect promise reports the error.
+    // Calling onError too would start the backup voice path twice.
+    if (ready && !goneAway) handlers.onError?.(error);
   };
   const onAbort = () => {
     if (!ready) rejectConnect?.(new DOMException('Live Voice was stopped.', 'AbortError'));
@@ -490,11 +492,16 @@ export async function connectGeminiLive(
     fail(new Error('Gemini Live connection failed.'));
   };
 
-  socket.onclose = () => {
-    if (!ready) rejectConnect?.(new Error('Gemini Live closed before it was ready.'));
+  socket.onclose = (event) => {
+    const code = event?.code ?? 1006;
+    const reason = event?.reason || `WebSocket closed with code ${code}.`;
+    if (!ready) rejectConnect?.(new Error(`Gemini Live closed before it was ready: ${reason}`));
     if (closed) return;
     cleanup();
-    if (!goneAway) handlers.onClose?.();
+    if (ready && !goneAway) {
+      if (code !== 1000) handlers.onError?.(new Error(`Gemini Live disconnected: ${reason}`));
+      else handlers.onClose?.();
+    }
   };
 
   return connected;

@@ -56,7 +56,7 @@ console.log("Starting server process...");
 async function startServer() {
   console.log("--- Starting aime.angkorgate Server ---");
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Load Firebase Config. Delegates to the same initFirebaseAdmin used by
   // every api/*.js handler -- this used to call initializeApp({ projectId })

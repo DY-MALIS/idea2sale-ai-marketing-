@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   liveToken: vi.fn(),
   extractWebsite: vi.fn(),
   facebookRead: vi.fn(),
+  connectedFacebookRead: vi.fn(),
   facebookLinkRead: vi.fn(),
   profiles: {},
 }));
@@ -42,6 +43,7 @@ vi.mock('../../api/_email.js', () => ({ sendOutreachEmail: vi.fn() }));
 vi.mock('../../api/_websiteExtract.js', () => ({ extractWebsiteText: mocks.extractWebsite }));
 vi.mock('../../api/_facebook.js', () => ({
   readProfileFacebookPage: mocks.facebookRead,
+  readConnectedFacebookPage: mocks.connectedFacebookRead,
   readFacebookLink: mocks.facebookLinkRead,
   isFacebookLink: (value) => {
     try { return ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.watch'].includes(new URL(value).hostname); }
@@ -174,6 +176,17 @@ it('requires sign-in for the saved Facebook Page but reads explicit public links
   await handler({ method: 'POST', headers: {}, body: { action: 'liveFacebookRead' } }, res);
   expect(res.statusCode).toBe(401);
   expect(mocks.facebookLinkRead).not.toHaveBeenCalled();
+});
+
+it('reads the signed-in owner selected connected Page when Live Voice has no URL', async () => {
+  admin.auth.mockReturnValue({ verifyIdToken: vi.fn().mockResolvedValue({ uid: 'company_b' }) });
+  mocks.connectedFacebookRead.mockResolvedValue({ pageName: 'Daily Food', posts: [{ text: 'New menu' }] });
+  const res = responseRecorder();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer company-b-token' }, body: { action: 'liveFacebookRead' } }, res);
+  expect(res.statusCode).toBe(200);
+  expect(mocks.connectedFacebookRead).toHaveBeenCalledWith(expect.any(Object), 'company_b');
+  expect(mocks.facebookLinkRead).not.toHaveBeenCalled();
+  expect(res.body.pageName).toBe('Daily Food');
 });
 
 it('uses the signed-in company website instead of a stale browser link for Live Voice', async () => {

@@ -197,6 +197,21 @@ interface AgentBusinessContext {
   telegramChannelUrl: string;
 }
 
+const resumeLiveAudio = async (context: AudioContext) => {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      context.resume(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Browser audio did not start. Tap Live Voice again.')), 5000);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+  if (context.state !== 'running') throw new Error('Browser audio did not start. Tap Live Voice again.');
+};
+
 const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const { language } = useLanguage();
   const { user, isDemoMode } = useAuth();
@@ -226,6 +241,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const [voiceConnecting, setVoiceConnecting] = useState(false);
   const [voiceProcessing, setVoiceProcessing] = useState(false);
   const [voiceTransport, setVoiceTransport] = useState<'connecting' | 'live' | 'clear' | 'fallback' | null>(null);
+  const [voiceConnectionError, setVoiceConnectionError] = useState('');
   // The voice orb UI replaces the chat transcript while a call is active, so
   // without this the user never sees what was just said or created -- only
   // hears it. Holds the latest reply text (and, when a content/plan/video
@@ -283,9 +299,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     return [headline, request.headline, request.voiceOverText, request.cta].filter((part) => part && part.trim()).join('\n\n');
   };
 
-  const startFallbackVoice = (session: number, approvedKhmerVoice = false) => {
+  const startFallbackVoice = (session: number, approvedKhmerVoiceOrReason: boolean | string = false) => {
     if (session !== voiceSessionRef.current || !voiceActiveRef.current) return;
     if (fallbackSessionRef.current) return;
+    const approvedKhmerVoice = approvedKhmerVoiceOrReason === true;
+    setVoiceConnectionError(typeof approvedKhmerVoiceOrReason === 'string' ? approvedKhmerVoiceOrReason : '');
     setVoiceTransport(approvedKhmerVoice ? 'clear' : 'fallback');
     geminiLiveActiveRef.current = false;
     geminiLiveSessionRef.current = null;
@@ -475,8 +493,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     try {
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextCtor) throw new Error('Live audio is not supported by this browser.');
-      const playbackContext: AudioContext = new AudioContextCtor({ sampleRate: 24000 });
-      void playbackContext.resume().catch(() => {});
+      const playbackContext: AudioContext = new AudioContextCtor();
       void startGeminiLive(session, playbackContext, geminiLiveResumeHandleRef.current || undefined);
     } catch {
       startFallbackVoice(session);
@@ -487,6 +504,10 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     const controller = new AbortController();
     liveConnectionControllerRef.current = controller;
     try {
+      // A suspended context can accept the WebSocket setup while sending no
+      // microphone frames. Resume while the original button gesture is active
+      // and surface a browser audio failure instead of showing endless listening.
+      await resumeLiveAudio(playbackContext);
       const response = await fetch('/api/ai', {
         method: 'POST',
         headers: {
@@ -525,7 +546,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             body: JSON.stringify({ action: 'liveFacebookRead', url: url || undefined }),
           });
           const page = await lookup.json().catch(() => ({}));
-          if (!lookup.ok) throw new Error(page.error || 'Could not read the Facebook Page saved in Business Profile.');
+          if (!lookup.ok) throw new Error(page.error || 'Could not read the connected Facebook Page.');
           return page;
         },
         onWebsiteLookup: async (url) => {
@@ -556,8 +577,8 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
         // why -- reporting here is the only way to learn whether real users'
         // Gemini Live connections are failing at all, and if so why, without
         // asking them to open devtools.
-        onError: (error) => { reportClientError('geminiLive.onError', error); startFallbackVoice(session); },
-        onClose: () => { reportClientError('geminiLive.onClose', new Error('Gemini Live closed unexpectedly')); startFallbackVoice(session); },
+        onError: (error) => { reportClientError('geminiLive.onError', error); startFallbackVoice(session, error.message); },
+        onClose: () => { reportClientError('geminiLive.onClose', new Error('Gemini Live closed unexpectedly')); startFallbackVoice(session, 'Gemini Live closed unexpectedly.'); },
         onSessionHandle: (handle) => { geminiLiveResumeHandleRef.current = handle; },
         onGoAway: () => handleGeminiLiveGoAway(session),
       }, { voiceName: data.voiceName, systemInstruction: data.systemInstruction, resumeHandle }, controller.signal);
@@ -569,13 +590,14 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       geminiLiveActiveRef.current = true;
       geminiLiveSessionRef.current = geminiSession;
       setVoiceTransport('live');
+      setVoiceConnectionError('');
       setVoiceConnecting(false);
       return true;
     } catch (error) {
       void playbackContext.close().catch(() => {});
       if (session === voiceSessionRef.current && voiceActiveRef.current && !controller.signal.aborted) {
         reportClientError('geminiLive.connect', error);
-        startFallbackVoice(session);
+        startFallbackVoice(session, error instanceof Error ? error.message : 'Gemini Live connection failed.');
       }
       return false;
     } finally {
@@ -1339,6 +1361,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     setVoiceConnecting(false);
     setVoiceProcessing(false);
     setVoiceTransport(null);
+    setVoiceConnectionError('');
     liveConnectionControllerRef.current?.abort();
     liveConnectionControllerRef.current = null;
     fallbackSessionRef.current?.close();
@@ -1377,6 +1400,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     setVoiceConnecting(true);
     setVoiceProcessing(false);
     setVoiceTransport('connecting');
+    setVoiceConnectionError('');
     setIsSpeaking(false);
     setVoiceCaption('');
     setVoiceDocument(null);
@@ -1393,8 +1417,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       }
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextCtor) throw new Error('Live audio is not supported by this browser.');
-      const playbackContext: AudioContext = new AudioContextCtor({ sampleRate: 24000 });
-      void playbackContext.resume().catch(() => {});
+      const playbackContext: AudioContext = new AudioContextCtor();
       void startGeminiLive(session, playbackContext);
     } catch (error) {
       stopLiveVoice();
@@ -2129,6 +2152,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                     : (language === 'km'
                       ? 'សន្ទនាសំឡេងផ្ទាល់កំពុងដំណើរការ។ ចុចម្តងទៀតដើម្បីបញ្ចប់ការហៅ។'
                       : 'Realtime voice is active. Press Live Voice again to end the call.')}
+              </p>
+            )}
+            {liveVoiceEnabled && voiceTransport === 'fallback' && voiceConnectionError && (
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="alert">
+                {language === 'km' ? 'មូលហេតុ Live Voice មិនភ្ជាប់៖ ' : 'Live Voice connection issue: '}{voiceConnectionError}
               </p>
             )}
             {voiceRetryAt > Date.now() && (

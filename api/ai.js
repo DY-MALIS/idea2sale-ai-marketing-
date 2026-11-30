@@ -31,7 +31,7 @@ import { isImageKitMediaUrl, uploadMediaDataUrl, uploadMediaRemoteUrl } from './
 import { sendOutreachEmail } from './_email.js';
 import { extractDocumentText } from './_documentExtract.js';
 import profileFilesHandler from './_profileFiles.js';
-import { isFacebookLink, readFacebookLink, readProfileFacebookPage } from './_facebook.js';
+import { isFacebookLink, readConnectedFacebookPage, readFacebookLink, readProfileFacebookPage } from './_facebook.js';
 import { facebookPageKnowledgeContent } from './_facebookKnowledge.js';
 import { extractWebsiteText } from './_websiteExtract.js';
 import { readBusinessProfileSources } from './_businessProfileGrounding.js';
@@ -1349,7 +1349,9 @@ export default async function handler(req, res) {
       if (!token && !url) return res.status(401).json({ error: 'Sign in to read your saved Facebook Page.' });
       try {
         const owner = token ? await admin.auth().verifyIdToken(token, true) : null;
-        const page = await readFacebookLink(initFirebaseAdmin(), owner?.uid || null, url);
+        const page = url
+          ? await readFacebookLink(initFirebaseAdmin(), owner?.uid || null, url)
+          : await readConnectedFacebookPage(initFirebaseAdmin(), owner.uid);
         return res.status(200).json(page);
       } catch (error) {
         return res.status(error?.status || 502).json({ error: error?.message || 'Could not read this Facebook link.' });
