@@ -6,6 +6,7 @@ import Sidebar from './components/Sidebar';
 const Copywriter = lazy(() => import('./components/Copywriter'));
 const PosterGen = lazy(() => import('./components/PosterGen'));
 const VideoVoice = lazy(() => import('./components/VideoVoice'));
+const SongCreator = lazy(() => import('./components/SongCreator'));
 const TikTokAnalytics = lazy(() => import('./components/TikTokAnalytics'));
 const ProductResearch = lazy(() => import('./components/ProductResearch'));
 const AdsManager = lazy(() => import('./components/AdsManager'));
@@ -69,7 +70,7 @@ export default function App() {
   }, [user?.uid, isDemoMode]);
 
   useEffect(() => {
-    if (activeTab !== 'poster-gen' && activeTab !== 'video-voice') return;
+    if (activeTab !== 'poster-gen' && activeTab !== 'video-voice' && activeTab !== 'song') return;
     setOpenedCreativeTabs((current) => {
       if (current.has(activeTab)) return current;
       const next = new Set(current);
@@ -145,6 +146,7 @@ export default function App() {
       // the comment above that block for why.
       case 'poster-gen': return null;
       case 'video-voice': return null;
+      case 'song': return null;
       case 'tiktok': return <TikTokAnalytics />;
       case 'product-research': return <ProductResearch />;
       case 'ads-manager': return <AdsManager />;
@@ -352,6 +354,11 @@ export default function App() {
                     onAutomationConsumed={consumeCreativeAutomation}
                     onScheduleHandoff={handleScheduleHandoff}
                   />
+                </Suspense>
+              </div>}
+              {openedCreativeTabs.has('song') && <div className={activeTab === 'song' ? '' : 'hidden'}>
+                <Suspense fallback={<div className="min-h-64 animate-pulse rounded-xl bg-white/60 dark:bg-slate-800/60" aria-label="Loading song creator" />}>
+                  <SongCreator />
                 </Suspense>
               </div>}
               {hasOpenedScheduler && <div className={activeTab === 'scheduler' ? '' : 'hidden'}>

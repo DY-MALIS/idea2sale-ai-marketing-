@@ -7,6 +7,7 @@ import {
   LogOut,
   ImageIcon,
   Video as VideoIcon,
+  Music2,
   TrendingUp,
   Bot,
   ShieldCheck,
@@ -86,6 +87,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         { id: 'copywriter', label: t('copywriterLabel'), icon: PenTool },
         { id: 'poster-gen', label: t('posterLabel'), icon: ImageIcon },
         { id: 'video-voice', label: t('videoVoiceLabel'), icon: VideoIcon },
+        { id: 'song', label: language === 'km' ? 'បទចម្រៀង AI' : 'AI Song', icon: Music2 },
       ]
     },
     {

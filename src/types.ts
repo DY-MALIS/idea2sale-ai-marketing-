@@ -22,6 +22,7 @@ export type TabType =
   | 'copywriter'
   | 'poster-gen'
   | 'video-voice'
+  | 'song'
   | 'tiktok'
   | 'product-research'
   | 'ads-manager'

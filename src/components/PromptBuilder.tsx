@@ -289,10 +289,7 @@ interface PromptBuilderProps {
   look?: string;
   onLookChange?: (look: string) => void;
   busy?: boolean;
-  /**
-   * Poster form: show only topic, product, photo style and language. Mood,
-   * lighting, camera and colors still apply, chosen automatically per topic.
-   */
+  /** Poster form uses shorter section labels while keeping the same controls. */
   compact?: boolean;
 }
 
@@ -374,6 +371,10 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
           subject: selection.subject,
           details: selection.details,
           look: findChoice(LOOKS, currentLook).text,
+          mood: findChoice(MOODS, selection.mood).text,
+          lighting: findChoice(LIGHTING, selection.lighting).text,
+          camera: findChoice(CAMERA, selection.camera)[mode === 'video' ? 'videoText' : 'text'],
+          colors: findChoice(COLORS, selection.colors).text,
           language: lang,
         }),
       });
@@ -451,7 +452,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
         />
         {aiMode && (
           <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-            {km ? '✨ AI ជ្រើសអ្វីៗដែលល្អបំផុត ហើយសរសេរ prompt ពេញលេញឲ្យ។' : '✨ AI picks the best options and writes the full prompt.'}
+            {km ? '✨ AI ជ្រើសទិដ្ឋភាព ហើយប្រើជម្រើសខាងក្រោមដើម្បីសរសេរ prompt។' : '✨ AI picks the scene and uses your choices below to write the prompt.'}
           </p>
         )}
       </div>
@@ -470,22 +471,16 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
           <span>
             {km ? 'ជម្រើសបន្ថែម' : 'More options'}
             <span className="ml-1 font-normal text-slate-400">
-              {compact || aiMode
-                ? (km ? '(ព័ត៌មានបន្ថែម)' : '(extra details)')
-                : (km ? '(អារម្មណ៍ ពន្លឺ មុំថត ពណ៌)' : '(mood, light, camera, color)')}
+              {km ? '(អារម្មណ៍ ពន្លឺ មុំថត ពណ៌)' : '(mood, light, camera, color)'}
             </span>
           </span>
           <ChevronDown size={16} className="text-slate-400 transition-transform group-open:rotate-180" />
         </summary>
         <div className="space-y-4 border-t border-brand-100 p-3 dark:border-slate-700">
-          {!compact && !aiMode && (
-            <>
-              <ChipGroup label={km ? 'អារម្មណ៍' : 'Mood'} options={MOODS} value={selection.mood} onChange={(id) => update({ mood: id })} km={km} />
-              <ChipGroup label={km ? 'ពន្លឺ' : 'Lighting'} options={LIGHTING} value={selection.lighting} onChange={(id) => update({ lighting: id })} km={km} />
-              <ChipGroup label={mode === 'video' ? (km ? 'ចលនាកាមេរ៉ា' : 'Camera movement') : (km ? 'មុំថត' : 'Camera angle')} options={CAMERA} value={selection.camera} onChange={(id) => update({ camera: id })} km={km} />
-              <ChipGroup label={km ? 'ពណ៌' : 'Color tone'} options={COLORS} value={selection.colors} onChange={(id) => update({ colors: id })} km={km} />
-            </>
-          )}
+          <ChipGroup label={km ? 'អារម្មណ៍' : 'Mood'} options={MOODS} value={selection.mood} onChange={(id) => update({ mood: id })} km={km} />
+          <ChipGroup label={km ? 'ពន្លឺ' : 'Lighting'} options={LIGHTING} value={selection.lighting} onChange={(id) => update({ lighting: id })} km={km} />
+          <ChipGroup label={mode === 'video' ? (km ? 'ចលនាកាមេរ៉ា' : 'Camera movement') : (km ? 'មុំថត' : 'Camera angle')} options={CAMERA} value={selection.camera} onChange={(id) => update({ camera: id })} km={km} />
+          <ChipGroup label={km ? 'ពណ៌' : 'Color tone'} options={COLORS} value={selection.colors} onChange={(id) => update({ colors: id })} km={km} />
           <input
             type="text"
             value={selection.details}

@@ -3080,8 +3080,8 @@ Return ONLY a single valid JSON object with this exact structure:
     }
 
     // "✨ Let AI choose" in the prompt builder: the user gives only a product /
-    // idea, and the model picks the setting, mood, lighting, camera and colors
-    // and writes one polished ChatGPT-style prompt. Video prompts are always
+    // idea, and the model picks the scene while honoring any selected mood,
+    // lighting, camera and colors. Video prompts are always
     // English because Khmer text in a video prompt is treated as spoken
     // dialogue (preserveKhmerDuringTranslation); image/poster prompts may be
     // Khmer since imageGenerate translates them.
@@ -3090,6 +3090,10 @@ Return ONLY a single valid JSON object with this exact structure:
       const details = String(req.body?.details || '').trim().slice(0, 500);
       const mode = ['image', 'poster', 'video'].includes(req.body?.mode) ? req.body.mode : 'image';
       const look = String(req.body?.look || '').trim().slice(0, 60);
+      const mood = String(req.body?.mood || '').trim().slice(0, 100);
+      const lighting = String(req.body?.lighting || '').trim().slice(0, 120);
+      const camera = String(req.body?.camera || '').trim().slice(0, 120);
+      const colors = String(req.body?.colors || '').trim().slice(0, 100);
       const outputLanguage = mode !== 'video' && req.body?.language === 'km' ? 'Khmer' : 'English';
       const businessContext = businessContextFromBody(req.body);
       // Empty idea: never block the user -- AI picks something appealing,
@@ -3101,8 +3105,8 @@ Return ONLY a single valid JSON object with this exact structure:
 Product / idea: ${subject || (businessContext.businessName || businessContext.businessDescription
   ? '(not given -- choose the most appealing product or scene for the business described above)'
   : '(not given -- choose a popular, eye-catching product or lifestyle scene for a modern Cambodian small business, e.g. iced coffee, bubble tea, skincare, fashion or street food)')}
-${details ? `Extra wishes: ${details}\n` : ''}${look ? `Visual style: ${look}\n` : ''}
-Choose the best setting, action, mood, lighting, ${mode === 'video' ? 'camera movement' : 'camera angle'} and color palette yourself so the result looks stunning and sells the product to a Cambodian audience. People must look Cambodian.
+${details ? `Extra wishes: ${details}\n` : ''}${look ? `Visual style: ${look}\n` : ''}${mood ? `Mood: ${mood}\n` : ''}${lighting ? `Lighting: ${lighting}\n` : ''}${camera ? `${mode === 'video' ? 'Camera movement' : 'Camera angle'}: ${camera}\n` : ''}${colors ? `Color palette: ${colors}\n` : ''}
+Choose the best setting and action yourself so the result looks stunning and sells the product to a Cambodian audience. Follow the mood, lighting, camera and color choices above when supplied. People must look Cambodian.
 Rules:
 - Write 2-3 short paragraphs of flowing prose (no headings, no bullet points, no quotes around it).
 - Never ask the generator to write any text, letters, logos or signs in the image.
