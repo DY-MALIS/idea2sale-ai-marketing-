@@ -10,6 +10,7 @@ const musicPresets = [
   { name: 'Acoustic', direction: 'Warm acoustic guitar and soft piano, intimate vocals, a gentle rhythm, and an organic arrangement.' },
   { name: 'Dance', direction: 'Upbeat dance pop with a strong four-on-the-floor beat, bright synth hooks, and energetic bass.' },
   { name: 'Hip hop', direction: 'Contemporary hip hop with punchy drums, deep bass, rhythmic verses, and a catchy sung chorus.' },
+  { name: 'Sad', direction: 'A sad, melancholic song in a minor key with a slow tempo, soft piano, gentle strings, restrained drums, an intimate vocal delivery, and a heartfelt melody.' },
   { name: 'Ballad', direction: 'Emotional piano ballad with subtle strings, a slow tempo, expressive vocals, and a soaring chorus.' },
   { name: 'Traditional Khmer inspired', direction: 'A contemporary song inspired by traditional Khmer instruments and melodic phrasing, blended with a polished modern arrangement.' },
 ] as const;
@@ -157,7 +158,7 @@ export default function SongCreator() {
         {musicMode === 'preset' ? <div className="flex flex-wrap gap-2" aria-label={km ? 'ស្ទីលភ្លេង' : 'Music styles'}>
           {musicPresets.map((item) => <button key={item.name} type="button" onClick={() => setPreset(item.name)} aria-pressed={preset === item.name}
             className={`rounded-xl border px-3 py-2 text-sm font-medium ${preset === item.name ? 'border-orange-500 bg-orange-500/15 text-brand-700 dark:text-brand-200' : 'border-brand-200 text-slate-600 dark:text-slate-200'}`}>
-            {item.name}
+            {km && item.name === 'Sad' ? 'កម្សត់ (Sad)' : item.name}
           </button>)}
           <p className="w-full text-xs text-slate-500 dark:text-slate-400">{km ? 'ជ្រើសស្ទីលមួយ ដើម្បីឲ្យ AI បង្កើតភ្លេងថ្មីតាមស្ទីលនោះ។' : 'Pick a style and AI will generate new music in that style.'}</p>
         </div> : <label className="block space-y-2">
