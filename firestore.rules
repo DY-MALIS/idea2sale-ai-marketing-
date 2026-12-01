@@ -38,6 +38,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /users/{uid} {
+      // The server mirrors regular Firebase Auth accounts here. A user can
+      // inspect their own record, while only admins can inspect the directory.
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
     match /audit_logs/{logId} {
       // Written only by the server (Admin SDK bypasses these rules). Readable by admins only.
       allow read: if isAdmin();

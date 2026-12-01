@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run --configLoader runner",
     "grant-admin": "node scripts/grant-admin.js",
+    "backfill-users": "node scripts/backfill-users.js",
     "migrate-user-data": "node scripts/migrate-user-data.js"
   },
   "dependencies": {

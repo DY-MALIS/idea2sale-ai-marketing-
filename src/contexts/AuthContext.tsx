@@ -36,6 +36,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (u) {
           clearDemoWorkspace();
           setIsDemoMode(false);
+          void u.getIdToken().then((token) => fetch('/api/config/check?action=sync-user', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          })).catch((error) => console.error('Could not synchronize user data:', error));
         }
         setLoading(false);
       },

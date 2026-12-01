@@ -3,11 +3,12 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { logAudit } from '../_audit.js';
 import { notifyAdmins } from '../_alert.js';
 import healthHandler from '../_health.js';
+import { syncUserDirectory } from '../_userDirectory.js';
 
 const OWNED_COLLECTIONS = ['scheduled_posts', 'campaigns', 'reply_rules', 'audience_activity', 'tiktok_posts'];
 const BACKUP_COLLECTIONS = [
   ...OWNED_COLLECTIONS,
-  'business_profiles', 'agent_conversations', 'telegram_leads', 'telegram_messages',
+  'users', 'business_profiles', 'agent_conversations', 'telegram_leads', 'telegram_messages',
   'telegram_channel_engagement', 'settings', 'audit_logs',
 ];
 const CLIENT_AUDIT_ACTIONS = new Set([
@@ -183,6 +184,11 @@ const getAdminUsers = async (req, res) => {
 
 export default async function handler(req, res) {
   if (req.query?.action === 'health') return healthHandler(req, res);
+
+  if (req.query?.action === 'sync-user') {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    return syncUserDirectory(req, res);
+  }
 
   if (req.query?.action === 'admin-backup') {
     if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
