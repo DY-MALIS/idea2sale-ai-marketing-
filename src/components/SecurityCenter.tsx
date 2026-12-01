@@ -165,6 +165,7 @@ const SecurityCenter: React.FC = () => {
 
       <AdminBackupPanel />
       <AdminUserDataPanel />
+      <AdminDataExplorerPanel />
       <AuditLogPanel />
 
       <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
@@ -379,6 +380,111 @@ const AdminUserDataPanel: React.FC = () => {
       ))}
     </section>
   );
+};
+
+interface AppCollectionSummary {
+  name: string;
+  count: number;
+  previewable: boolean;
+}
+
+interface AppDataRow {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+const fetchAdminData = async (collectionName?: string, cursor?: string) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Admin sign-in required.');
+  const token = await currentUser.getIdToken();
+  const params = new URLSearchParams({ action: 'admin-data' });
+  if (collectionName) params.set('collection', collectionName);
+  if (cursor) params.set('cursor', cursor);
+  const response = await fetch(`/api/config/check?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Could not load app data.');
+  return data;
+};
+
+const AdminDataExplorerPanel: React.FC = () => {
+  const { isAdmin, checking } = useIsAdmin();
+  const [collections, setCollections] = useState<AppCollectionSummary[]>([]);
+  const [selected, setSelected] = useState('users');
+  const [rows, setRows] = useState<AppDataRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingRows, setLoadingRows] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (checking || !isAdmin) return;
+    let active = true;
+    const load = async () => {
+      try {
+        const [overview, firstPage] = await Promise.all([fetchAdminData(), fetchAdminData('users')]);
+        if (!active) return;
+        setCollections(Array.isArray(overview.collections) ? overview.collections : []);
+        setRows(Array.isArray(firstPage.rows) ? firstPage.rows : []);
+        setNextCursor(firstPage.nextCursor || null);
+      } catch (caught) {
+        if (active) setError(caught instanceof Error ? caught.message : 'Could not load app data.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [checking, isAdmin]);
+
+  const openCollection = async (name: string, cursor?: string) => {
+    setLoadingRows(true);
+    setError('');
+    try {
+      const page = await fetchAdminData(name, cursor);
+      setSelected(name);
+      setRows((current) => cursor ? [...current, ...(page.rows || [])] : (page.rows || []));
+      setNextCursor(page.nextCursor || null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load app data.');
+    } finally {
+      setLoadingRows(false);
+    }
+  };
+
+  if (checking || !isAdmin) return null;
+  return <section className="rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
+    <div className="border-b border-slate-100 px-6 py-4 dark:border-slate-700">
+      <h3 className="text-lg font-bold text-slate-950 dark:text-slate-100">App Data Explorer</h3>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Firestore collections and document counts. Credential collections are count-only; fields containing secrets are hidden in previews.</p>
+    </div>
+    {loading ? <div className="flex justify-center p-10"><Loader2 className="h-5 w-5 animate-spin text-brand-400" /></div> : <>
+      <div className="flex flex-wrap gap-2 border-b border-slate-100 p-5 dark:border-slate-700">
+        {collections.map((item) => <button
+          key={item.name} type="button" disabled={!item.previewable || loadingRows}
+          onClick={() => void openCollection(item.name)}
+          aria-pressed={item.name === selected}
+          title={item.previewable ? `${item.count} documents` : 'Count only: this collection may contain credentials or internal data'}
+          className={`rounded-lg border px-3 py-2 text-xs font-semibold ${item.name === selected ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-700 dark:border-slate-600 dark:text-slate-200'} disabled:cursor-not-allowed disabled:opacity-50`}
+        >{item.name} ({item.count}){!item.previewable ? ' · count only' : ''}</button>)}
+      </div>
+      {error && <p role="alert" className="px-6 py-3 text-sm text-red-600">{error}</p>}
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-900/40 dark:text-slate-400"><tr><th className="px-6 py-3">Document ID</th><th className="px-4 py-3">Data preview</th></tr></thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+            {rows.map((row) => <tr key={`${selected}-${row.id}`}>
+              <td className="max-w-56 break-all px-6 py-4 align-top font-mono text-xs">{row.id}</td>
+              <td className="px-4 py-4"><pre className="max-h-64 max-w-3xl overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-200">{JSON.stringify(row.data, null, 2)}</pre></td>
+            </tr>)}
+            {rows.length === 0 && <tr><td colSpan={2} className="px-6 py-6 text-center text-slate-500">No documents in this collection.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {nextCursor && <div className="p-5"><button type="button" disabled={loadingRows} onClick={() => void openCollection(selected, nextCursor)} className="rounded-lg border border-brand-300 px-4 py-2 text-sm font-semibold text-brand-700 disabled:opacity-50 dark:text-brand-300">{loadingRows ? 'Loading...' : 'Load more'}</button></div>}
+    </>}
+  </section>;
 };
 
 // Quick-access entry point to "which emails have already signed up" without

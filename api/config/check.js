@@ -4,6 +4,7 @@ import { logAudit } from '../_audit.js';
 import { notifyAdmins } from '../_alert.js';
 import healthHandler from '../_health.js';
 import { syncUserDirectory } from '../_userDirectory.js';
+import { adminDataExplorer } from '../_adminDataExplorer.js';
 
 const OWNED_COLLECTIONS = ['scheduled_posts', 'campaigns', 'reply_rules', 'audience_activity', 'tiktok_posts'];
 const BACKUP_COLLECTIONS = [
@@ -188,6 +189,11 @@ export default async function handler(req, res) {
   if (req.query?.action === 'sync-user') {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
     return syncUserDirectory(req, res);
+  }
+
+  if (req.query?.action === 'admin-data') {
+    if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+    return adminDataExplorer(req, res);
   }
 
   if (req.query?.action === 'admin-backup') {
