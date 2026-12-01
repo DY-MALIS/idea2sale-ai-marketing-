@@ -44,7 +44,7 @@ npm run dev
 
 ### AI Song
 
-The separate **AI Song** menu creates vocal songs or instrumentals with MiniMax Music 2.6 through fal.ai. Users can choose a prepared music style or write a custom music prompt, then supply their own lyrics or let AI write them. Set `FAL_KEY` as a server-only variable locally and in Vercel before using it. The app keeps this key on the server, requires sign-in, and limits paid song starts to 3 per account per hour and 10 per day. Khmer singing is experimental; listen to the generated track before publishing. Songs can be played or opened as MP3 files from the result panel.
+The separate **AI Song** menu creates vocal songs or instrumentals with Google Lyria 3 Pro Preview through OpenRouter. Users can choose a prepared music style or write a custom music prompt, then supply their own lyrics or let AI write them. Set `OPEN_ROUTER_API_KEY` as a server-only variable locally and in Vercel before using it; this is the same key used by the app's other OpenRouter features. The app requires sign-in and limits paid song starts to 3 per account per hour and 10 per day. Keep the browser tab open while a song is generated. Khmer singing is experimental; listen to the generated track before publishing. Songs can be played or opened as MP3 files from the result panel.
 
 ## Firebase Setup
 

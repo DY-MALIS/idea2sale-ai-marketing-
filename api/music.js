@@ -1,44 +1,124 @@
-import admin from './_firebaseAdmin.js';
-import { initFirebaseAdmin } from './_firebaseAdmin.js';
+import admin, { initFirebaseAdmin } from './_firebaseAdmin.js';
 import { checkRateLimit, getClientIp } from './_rateLimit.js';
+import { uploadMediaDataUrl } from './_imagekitUpload.js';
 
-const MODEL_URL = 'https://queue.fal.run/fal-ai/minimax-music/v2.6';
-const JOBS = 'music_jobs';
+const MODEL = 'google/lyria-3-pro-preview';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const MAX_AUDIO_BYTES = 48 * 1024 * 1024;
 
-const providerJson = async (url, options = {}) => {
-  const response = await fetch(url, {
-    ...options,
-    signal: AbortSignal.timeout(25000),
-    headers: {
-      Authorization: `Key ${process.env.FAL_KEY}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    console.error('Music provider error:', response.status, JSON.stringify(data).slice(0, 500));
-    throw Object.assign(new Error(response.status === 401 || response.status === 403
-      ? 'Music service credentials are invalid.'
-      : response.status === 402
-        ? 'Music service credits are insufficient.'
-        : 'Music service could not complete this request.'), { statusCode: 502 });
+const musicError = (message, statusCode = 502) => Object.assign(new Error(message), { statusCode });
+
+const songInstructions = ({ prompt, lyrics, instrumental }) => [
+  'Create an original, complete song with a polished musical arrangement.',
+  prompt,
+  instrumental
+    ? 'Instrumental only. Do not include singing, spoken words, or vocal samples.'
+    : lyrics
+      ? `Sing these original lyrics in the language written below. Preserve their words and section order.\n\nLyrics:\n${lyrics}`
+      : 'Write original lyrics that fit the requested topic and sing them in the requested language.',
+].join('\n\n');
+
+// OpenRouter streams base64 fragments in SSE delta.audio.data. Decode only
+// after joining all fragments; individual fragments may not be valid base64.
+const readMusicStream = async (response) => {
+  if (!response.body) throw musicError('Music service did not return audio.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  let chars = 0;
+  const fragments = [];
+  let finished = false;
+
+  const consumeFrame = (frame) => {
+    for (const line of frame.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trimStart();
+      if (payload === '[DONE]') { finished = true; continue; }
+      let event;
+      try { event = JSON.parse(payload); } catch { throw musicError('Music service returned an invalid stream.'); }
+      if (event.error) throw musicError('Music service could not complete this request.');
+      for (const choice of event.choices || []) {
+        const fragment = choice?.delta?.audio?.data;
+        if (typeof fragment !== 'string' || !fragment) continue;
+        chars += fragment.length;
+        if (chars > Math.ceil(MAX_AUDIO_BYTES * 4 / 3) + 4) throw musicError('Generated song is too large to save.');
+        fragments.push(fragment);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      pending = pending.replace(/\r\n/g, '\n');
+      let boundary;
+      while ((boundary = pending.indexOf('\n\n')) >= 0) {
+        consumeFrame(pending.slice(0, boundary));
+        pending = pending.slice(boundary + 2);
+      }
+      if (pending.length > 16 * 1024 * 1024) throw musicError('Music service returned an oversized stream event.');
+    }
+    pending += decoder.decode();
+    if (pending.trim()) consumeFrame(pending.replace(/\r\n/g, '\n'));
+  } finally {
+    reader.releaseLock();
   }
-  return data;
+
+  if (!finished || !fragments.length) throw musicError('Music service completed without an audio file.');
+  const base64 = fragments.join('');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw musicError('Music service returned invalid audio data.');
+  const bytes = Buffer.from(base64, 'base64');
+  if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) throw musicError('Generated song is too large to save.');
+  return base64;
 };
 
-const providerQueueUrl = (value) => {
-  try {
-    const url = new URL(value);
-    if (url.protocol === 'https:' && url.hostname === 'queue.fal.run' && !url.username && !url.password) return url.toString();
-  } catch { /* Invalid provider response. */ }
-  throw Object.assign(new Error('Music service returned an invalid job URL.'), { statusCode: 502 });
+const generateMusic = async (input) => {
+  const key = process.env.OPEN_ROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
+  const response = await fetch(OPENROUTER_URL, {
+    method: 'POST',
+    signal: AbortSignal.timeout(150000),
+    headers: {
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.APP_URL || 'https://aime.angkorgate.ai',
+      'X-Title': 'aime.angkorgate.ai',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      stream: true,
+      modalities: ['text', 'audio'],
+      audio: { format: 'mp3' },
+      messages: [{ role: 'user', content: songInstructions(input) }],
+    }),
+  });
+  if (!response.ok) {
+    // Provider errors can echo credentials, so never reflect their body.
+    console.error('OpenRouter music request failed:', response.status);
+    throw musicError(response.status === 401 || response.status === 403
+      ? 'OpenRouter music credentials are invalid.'
+      : response.status === 402
+        ? 'OpenRouter credits are insufficient.'
+        : 'Music service could not complete this request.');
+  }
+  const base64 = await readMusicStream(response);
+  const stored = await uploadMediaDataUrl({
+    mediaDataUrl: `data:audio/mpeg;base64,${base64}`,
+    mediaType: 'audio',
+    folder: '/ai-songs',
+    fileName: `song-${Date.now()}.mp3`,
+  });
+  if (!stored?.mediaUrl) throw musicError('Could not save the generated song.');
+  return stored.mediaUrl;
 };
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
-  const action = String(req.body?.action || '');
-  if (action !== 'start' && action !== 'status') return res.status(400).json({ error: 'Unknown music action.' });
-  if (!process.env.FAL_KEY) return res.status(503).json({ error: 'AI Song is not configured yet. Add FAL_KEY on the server.' });
+  if (req.body?.action !== 'start') return res.status(400).json({ error: 'Unknown music action.' });
+  if (!(process.env.OPEN_ROUTER_API_KEY || process.env.OPENROUTER_API_KEY)) {
+    return res.status(503).json({ error: 'AI Song is not configured yet. Add OPEN_ROUTER_API_KEY on the server.' });
+  }
 
   const idToken = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '');
   if (!idToken) return res.status(401).json({ error: 'Sign in to create a song.' });
@@ -52,70 +132,30 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Authentication failed. Sign in again.' });
   }
 
+  const prompt = String(req.body?.prompt || '').trim();
+  const lyrics = String(req.body?.lyrics || '').trim();
+  const instrumental = req.body?.instrumental === true;
+  if (prompt.length < 10 || prompt.length > 2000) return res.status(400).json({ error: 'Describe the song in 10-2000 characters.' });
+  if (lyrics.length > 3500) return res.status(400).json({ error: 'Lyrics must be under 3500 characters.' });
+
   try {
-    if (action === 'start') {
-      const prompt = String(req.body?.prompt || '').trim();
-      const lyrics = String(req.body?.lyrics || '').trim();
-      const instrumental = req.body?.instrumental === true;
-      if (prompt.length < 10 || prompt.length > 2000) return res.status(400).json({ error: 'Describe the song in 10–2000 characters.' });
-      if (lyrics.length > 3500) return res.status(400).json({ error: 'Lyrics must be under 3500 characters.' });
-
-      // Music generation is paid work. Both checks fail closed when Firestore
-      // cannot enforce them; status polling has no paid-provider inference.
-      for (const check of [
-        { scope: 'music-ip-hour', key: getClientIp(req), limit: 6 },
-        { scope: 'music-user-hour', key: owner.uid, limit: 3 },
-        { scope: 'music-user-day', key: owner.uid, limit: 10, windowMs: 86400000 },
-      ]) {
-        const rate = await checkRateLimit(db, check);
-        if (!rate.allowed) {
-          res.setHeader('Retry-After', String(rate.retryAfterSeconds));
-          return res.status(429).json({ error: 'Song generation limit reached. Try again later.', retryAfterSeconds: rate.retryAfterSeconds });
-        }
+    // Fail closed before paid work. Do not auto-retry; the provider may have
+    // charged despite a network error.
+    for (const check of [
+      { scope: 'music-ip-hour', key: getClientIp(req), limit: 6 },
+      { scope: 'music-user-hour', key: owner.uid, limit: 3 },
+      { scope: 'music-user-day', key: owner.uid, limit: 10, windowMs: 86400000 },
+    ]) {
+      const rate = await checkRateLimit(db, check);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        return res.status(429).json({ error: 'Song generation limit reached. Try again later.', retryAfterSeconds: rate.retryAfterSeconds });
       }
-
-      const result = await providerJson(MODEL_URL, {
-        method: 'POST',
-        body: JSON.stringify({
-          prompt,
-          lyrics: instrumental ? '' : lyrics,
-          is_instrumental: instrumental,
-          lyrics_optimizer: !instrumental && !lyrics,
-          audio_setting: { format: 'mp3' },
-        }),
-      });
-      const requestId = String(result.request_id || '');
-      if (!/^[a-f\d-]{20,80}$/i.test(requestId)) throw Object.assign(new Error('Music service returned an invalid job ID.'), { statusCode: 502 });
-      const statusUrl = providerQueueUrl(result.status_url);
-      const responseUrl = providerQueueUrl(result.response_url);
-      await db.collection(JOBS).doc(requestId).set({
-        ownerId: owner.uid,
-        statusUrl,
-        responseUrl,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      return res.status(202).json({ requestId, status: 'IN_QUEUE' });
     }
-
-    const requestId = String(req.body?.requestId || '');
-    if (!/^[a-f\d-]{20,80}$/i.test(requestId)) return res.status(400).json({ error: 'Invalid song request.' });
-    const doc = await db.collection(JOBS).doc(requestId).get();
-    if (!doc.exists || doc.data()?.ownerId !== owner.uid) return res.status(404).json({ error: 'Song request not found.' });
-    if (doc.data()?.audioUrl) return res.status(200).json({ status: 'COMPLETED', audioUrl: doc.data().audioUrl });
-
-    const status = await providerJson(providerQueueUrl(doc.data().statusUrl));
-    if (status.error) return res.status(502).json({ error: 'Song generation failed. Please try again.' });
-    if (status.status !== 'COMPLETED') return res.status(200).json({ status: status.status || 'IN_PROGRESS' });
-
-    const result = await providerJson(providerQueueUrl(doc.data().responseUrl));
-    const audioUrl = result.audio?.url;
-    if (typeof audioUrl !== 'string' || !/^https:\/\//i.test(audioUrl)) {
-      return res.status(502).json({ error: 'The music service completed without an audio file.' });
-    }
-    await doc.ref.update({ audioUrl, completedAt: admin.firestore.FieldValue.serverTimestamp() });
+    const audioUrl = await generateMusic({ prompt, lyrics: instrumental ? '' : lyrics, instrumental });
     return res.status(200).json({ status: 'COMPLETED', audioUrl });
   } catch (error) {
     console.error('Music generation failed:', error?.message || error);
-    return res.status(error?.statusCode || 503).json({ error: error?.message || 'Song generation is temporarily unavailable.' });
+    return res.status(error?.statusCode || 503).json({ error: error?.statusCode ? error.message : 'Song generation is temporarily unavailable.' });
   }
 }

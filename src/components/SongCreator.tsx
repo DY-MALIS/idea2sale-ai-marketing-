@@ -3,8 +3,6 @@ import { Download, Loader2, Music2, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 
-type MusicStatus = 'IN_QUEUE' | 'IN_PROGRESS' | 'COMPLETED';
-
 const musicPresets = [
   { name: 'Khmer Pop', direction: 'Modern Khmer pop with a memorable melody, warm synths, gentle traditional Khmer-inspired instruments, and a steady mid-tempo beat.' },
   { name: 'Acoustic', direction: 'Warm acoustic guitar and soft piano, intimate vocals, a gentle rhythm, and an organic arrangement.' },
@@ -15,16 +13,16 @@ const musicPresets = [
   { name: 'Traditional Khmer inspired', direction: 'A contemporary song inspired by traditional Khmer instruments and melodic phrasing, blended with a polished modern arrangement.' },
 ] as const;
 
-const musicRequest = async (action: 'start' | 'status', token: string, body: Record<string, unknown>) => {
+const musicRequest = async (token: string, body: Record<string, unknown>) => {
   const response = await fetch('/api/music', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action, ...body }),
-    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ action: 'start', ...body }),
+    signal: AbortSignal.timeout(290000),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || 'Song generation failed.');
-  return data as { requestId?: string; status?: MusicStatus; audioUrl?: string };
+  return data as { status?: 'COMPLETED'; audioUrl?: string };
 };
 
 export default function SongCreator() {
@@ -40,64 +38,17 @@ export default function SongCreator() {
   const [instrumental, setInstrumental] = useState(false);
   const [lyrics, setLyrics] = useState('');
   const [starting, setStarting] = useState(false);
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const [status, setStatus] = useState<MusicStatus | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [pollingPaused, setPollingPaused] = useState(false);
-  const [pollRevision, setPollRevision] = useState(0);
 
-  const storageKey = user?.uid ? `aime_song_job_${user.uid}` : '';
+  const storageKey = user?.uid ? `aime_song_audio_${user.uid}` : '';
 
   useEffect(() => {
-    if (!storageKey) return;
-    const saved = sessionStorage.getItem(storageKey);
-    setRequestId(saved || null);
-    setAudioUrl(sessionStorage.getItem(`${storageKey}_audio`));
+    setAudioUrl(storageKey ? sessionStorage.getItem(storageKey) : null);
   }, [storageKey]);
 
-  useEffect(() => {
-    if (!requestId || !user || !storageKey) return;
-    let active = true;
-    let inFlight = false;
-    let pollCount = 0;
-    const check = async () => {
-      if (inFlight || !active) return;
-      inFlight = true;
-      try {
-        const token = await user.getIdToken();
-        const result = await musicRequest('status', token, { requestId });
-        if (!active) return;
-        setStatus(result.status || 'IN_PROGRESS');
-        setError('');
-        if (result.status === 'COMPLETED' && result.audioUrl) {
-          setAudioUrl(result.audioUrl);
-          setRequestId(null);
-          sessionStorage.removeItem(storageKey);
-          sessionStorage.setItem(`${storageKey}_audio`, result.audioUrl);
-        }
-      } catch (caught) {
-        if (!active) return;
-        const message = caught instanceof Error ? caught.message : 'Could not check the song.';
-        setError(message);
-        if (/Song generation failed|completed without an audio file|Song request not found/i.test(message)) {
-          setRequestId(null);
-          sessionStorage.removeItem(storageKey);
-        }
-      } finally {
-        inFlight = false;
-      }
-    };
-    void check();
-    const timer = window.setInterval(() => {
-      if (++pollCount <= 120) void check();
-      else { window.clearInterval(timer); setPollingPaused(true); }
-    }, 5000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [requestId, user, storageKey, pollRevision]);
-
   const generate = async () => {
-    if (!user || starting || requestId) return;
+    if (!user || starting) return;
     if (!idea.trim() && (instrumental || !lyrics.trim())) {
       setError(km ? 'សូមសរសេរប្រធានបទបទចម្រៀងជាមុន។' : 'Describe the song first.');
       return;
@@ -109,9 +60,7 @@ export default function SongCreator() {
     setStarting(true);
     setError('');
     setAudioUrl(null);
-    sessionStorage.removeItem(`${storageKey}_audio`);
-    setStatus(null);
-    setPollingPaused(false);
+    sessionStorage.removeItem(storageKey);
     try {
       const token = await user.getIdToken();
       const musicDirection = musicMode === 'preset'
@@ -120,11 +69,10 @@ export default function SongCreator() {
       const prompt = `${musicDirection} ${idea.trim() ? `Song topic: ${idea.trim()}.` : ''} ${instrumental
         ? 'Instrumental only, no singing.'
         : `Sing in ${vocalLanguage} with a natural ${voice} voice. Keep the lyrics in ${vocalLanguage}.`} Clear melody and professional arrangement.`;
-      const result = await musicRequest('start', token, { prompt, lyrics: instrumental ? '' : lyrics.trim(), instrumental });
-      if (!result.requestId) throw new Error('Music service did not return a job.');
-      sessionStorage.setItem(storageKey, result.requestId);
-      setRequestId(result.requestId);
-      setStatus('IN_QUEUE');
+      const result = await musicRequest(token, { prompt, lyrics: instrumental ? '' : lyrics.trim(), instrumental });
+      if (!result.audioUrl) throw new Error('Music service did not return an audio file.');
+      sessionStorage.setItem(storageKey, result.audioUrl);
+      setAudioUrl(result.audioUrl);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Song generation failed.');
     } finally {
@@ -191,10 +139,10 @@ export default function SongCreator() {
         </label>
         {vocalLanguage === 'Khmer' && <p className="text-xs text-amber-600 dark:text-amber-300">{km ? 'សំឡេងច្រៀងខ្មែរកំពុងសាកល្បង។ សូមស្តាប់មុនយកទៅផ្សព្វផ្សាយ។' : 'Khmer singing is experimental. Preview before publishing.'}</p>}
       </>}
-      <button type="button" onClick={() => void generate()} disabled={!user || starting || !!requestId}
+      <button type="button" onClick={() => void generate()} disabled={!user || starting}
         className="flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-brand-600 to-crab-shell px-5 font-bold text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-60">
-        {starting || requestId ? <Loader2 size={19} className="animate-spin" /> : <Sparkles size={19} />}
-        {starting || requestId ? (km ? 'កំពុងបង្កើតបទចម្រៀង...' : 'Creating song...') : (km ? 'បង្កើតបទចម្រៀង' : 'Generate song')}
+        {starting ? <Loader2 size={19} className="animate-spin" /> : <Sparkles size={19} />}
+        {starting ? (km ? 'កំពុងបង្កើតបទចម្រៀង...' : 'Creating song...') : (km ? 'បង្កើតបទចម្រៀង' : 'Generate song')}
       </button>
       {!user && <p className="text-sm text-amber-600">{km ? 'សូមចូលគណនីជាមុន។' : 'Sign in first.'}</p>}
       {error && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm font-semibold text-red-600 dark:text-red-300">{error}</p>}
@@ -209,13 +157,10 @@ export default function SongCreator() {
           <a href={audioUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-brand-300 px-4 py-2 font-semibold text-brand-700 dark:text-brand-300">
             <Download size={17} />{km ? 'បើក MP3 ដើម្បីទាញយក' : 'Open MP3 to download'}
           </a>
-        </> : requestId ? <>
+        </> : starting ? <>
           <Loader2 size={44} className="animate-spin text-brand-500" />
-          <p className="text-brand-700 dark:text-brand-300">{status === 'IN_QUEUE' ? (km ? 'កំពុងរង់ចាំ...' : 'Waiting in queue...') : (km ? 'កំពុងបង្កើតតន្ត្រី និងសំឡេងច្រៀង...' : 'Generating music and vocals...')}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{km ? 'អាចទុកផ្ទាំងនេះ ហើយត្រឡប់មកមើលលទ្ធផលវិញ។' : 'You can leave this tab and return to check the result.'}</p>
-          {pollingPaused && <button type="button" onClick={() => { setPollingPaused(false); setPollRevision((value) => value + 1); }} className="rounded-xl border border-brand-300 px-4 py-2 text-sm font-semibold text-brand-700 dark:text-brand-300">
-            {km ? 'ពិនិត្យលទ្ធផលម្ដងទៀត' : 'Check again'}
-          </button>}
+          <p className="text-brand-700 dark:text-brand-300">{km ? 'កំពុងបង្កើតតន្ត្រី និងសំឡេងច្រៀង...' : 'Generating music and vocals...'}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{km ? 'សូមបើកផ្ទាំងនេះរហូតដល់បទចម្រៀងរួចរាល់។' : 'Keep this browser tab open until your song is ready.'}</p>
         </> : <><Sparkles size={48} className="text-brand-300" /><p className="text-slate-500 dark:text-slate-400">{km ? 'បទចម្រៀងរបស់អ្នកនឹងបង្ហាញនៅទីនេះ។' : 'Your song will appear here.'}</p></>}
       </div>
     </div>

@@ -5,6 +5,9 @@
       "maxDuration": 300,
       "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
     },
+    "api/music.js": {
+      "maxDuration": 300
+    },
     "api/telegram/deliver.js": {
       "maxDuration": 300,
       "includeFiles": "{node_modules/ffmpeg-static/ffmpeg,public/audio/video-background.mp3}"
