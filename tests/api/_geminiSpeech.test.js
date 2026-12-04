@@ -14,15 +14,17 @@ describe('OpenRouter Gemini TTS adapter (mocked network)', () => {
     expect(url).toBe('https://openrouter.ai/api/v1/audio/speech');
     expect(request.headers.Authorization).toBe('Bearer test-server-key');
     const body = JSON.parse(request.body);
-    expect(body.input).toBe('សួស្តី AI។');
-    expect(body.instructions).toContain('warm then excited');
-    expect(body.instructions).toContain('Plan topic');
+    expect(body.input).toContain('SCRIPT:\nសួស្តី AI។');
+    expect(body.input).toContain('warm then excited');
+    expect(body.input).not.toContain('Plan topic');
+    expect(body.input).toContain('Pronounce every syllable and word ending clearly');
+    expect(body.input).toContain('real person talking directly to one customer');
     // Production evidence (Oct 2026): Gemini's TTS read a phonetic Khmer
     // spelling of a brand name ("ឌីជីអាកាដឺមី") as its English original
     // ("Digital Academy") instead of the Khmer syllables as written, failing
     // script verification twice in a row -- this instructs against exactly
     // that failure mode.
-    expect(body.instructions).toContain('pronounce phonetic Khmer brand names as written');
+    expect(body.input).toContain('pronounce phonetic Khmer spellings as written');
     expect(body).toMatchObject({model:'google/gemini-3.8-flash-tts',voice:'Charon',response_format:'pcm'});
     const wav = Buffer.from(result.audioUrl.split(',')[1],'base64');
     expect(wav.toString('ascii',0,4)).toBe('RIFF');
@@ -37,6 +39,17 @@ describe('OpenRouter Gemini TTS adapter (mocked network)', () => {
     fetch = stub();
     await generateGeminiSpeech({input:'សួស្តី',voice:'Female'});
     expect(JSON.parse(fetch.mock.calls[0][1].body).voice).toBe('Kore');
+  });
+  it('uses a composed news delivery without the creator voice directions', async () => {
+    const fetch = stub();
+    await generateGeminiSpeech({ input: 'ព័ត៌មានថ្មីនៅកម្ពុជា។', voiceOverride: 'Achird', deliveryStyle: 'news', performanceStyle: 'Brief clause pauses.' });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.voice).toBe('Achird');
+    expect(body.input).toContain('grounded, clear, composed and attentive');
+    expect(body.input).toContain('Brief clause pauses.');
+    expect(body.input).toContain('SCRIPT:\nព័ត៌មានថ្មីនៅកម្ពុជា។');
+    expect(body.input).not.toContain('young Cambodian adult');
+    expect(body.input).not.toContain('social-video tempo');
   });
   it('fails before a request when the dedicated server key is missing', async () => {
     const fetch=stub();vi.stubEnv('OPEN_ROUTER_API_KEY','');vi.stubEnv('OPENROUTER_API_KEY','');

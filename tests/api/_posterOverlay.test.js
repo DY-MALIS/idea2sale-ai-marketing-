@@ -37,7 +37,7 @@ describe('applyPosterTextOverlay', () => {
     expect(g).toBeGreaterThan(90);
     expect(g).toBeLessThan(160);
     expect(b).toBeLessThan(60);
-  }, 15_000); // Sharp font rendering can exceed Vitest's 5s default under full-suite load.
+  }, 30_000); // Sharp font rendering can exceed 15s under full-suite load.
 
   it('frames the photo above a separate text panel', async () => {
     const base = await solidImageDataUrl(400, 400, { r: 200, g: 200, b: 200 });

@@ -45,7 +45,7 @@ it('uses the same measured audio and supplied portrait for manual video lip sync
   expect(mocks.speech).toHaveBeenCalledWith({
     input: 'សួស្តី',
     voice: 'Male',
-    performanceStyle: '',
+    performanceStyle: 'Explain the meaning to one listener with natural emphasis and a clear ending.',
     context: 'Presenter',
     targetDuration: 4,
   });
@@ -64,6 +64,19 @@ it('uses the same measured audio and supplied portrait for manual video lip sync
   expect(mocks.video.mock.calls[0][0].prompt).toContain('Do not let the lips lag, trail, drift behind, catch up to, or echo the audio');
   expect(result.narrationAudio.mediaUrl).toBe('https://audio');
   expect(result.narrationAudio.provider).toBe('gemini');
+});
+it('passes news delivery to the Khmer narration before generating a video', async () => {
+  mocks.speech.mockResolvedValue({ audioUrl: 'audio-data', duration: 3.4, provider: 'gemini' });
+  mocks.video.mockResolvedValue({ jobId: 'news-job' });
+  await startKhmerVideoJob(
+    { voiceGender: 'Male', deliveryStyle: 'news', performanceStyle: 'Composed explanation.' },
+    { script: 'ព័ត៌មានថ្មីនៅកម្ពុជា។', prompt: 'Reporter', motionPrompt: 'Normal speed' },
+    uploadStub(),
+    { duration: 4, images: [{ mimeType: 'image/png', base64: 'AAAA' }] },
+  );
+  expect(mocks.speech).toHaveBeenCalledWith(expect.objectContaining({
+    deliveryStyle: 'news', performanceStyle: 'Composed explanation.',
+  }));
 });
 it('can render the narration and lip motion together when provider audio is requested', async () => {
   mocks.speech.mockResolvedValue({ audioUrl: 'audio-data', duration: 3.4, provider: 'gemini' });
@@ -285,17 +298,17 @@ it('still rejects narration that exceeds the eight-second budget ceiling', async
 it('shortens an overlong AI scanner script before starting a paid video', async () => {
   mocks.speech
     .mockResolvedValueOnce({ audioUrl: 'long-audio', duration: 9.2, provider: 'gemini' })
-    .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 6.5, provider: 'gemini', spokenText: 'ខ្លី និង ច្បាស់' });
+    .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 7.2, provider: 'gemini', spokenText: 'ខ្លី និង ច្បាស់' });
   mocks.shorten.mockResolvedValue('ខ្លី និង ច្បាស់');
   mocks.video.mockResolvedValue({ jobId: 'job' });
-  const upload = uploadStub({ audioDuration: 6.5 });
+  const upload = uploadStub({ audioDuration: 7.2 });
   const result = await startKhmerVideoJob(
     { businessName: 'Example Cafe' },
     { script: 'ប្រយោគខ្មែរដែលវែងខ្លាំង', prompt: 'Presenter' },
     upload,
     { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
   );
-  expect(mocks.shorten).toHaveBeenCalledWith('ប្រយោគខ្មែរដែលវែងខ្លាំង', 'Example Cafe', 45);
+  expect(mocks.shorten).toHaveBeenCalledWith('ប្រយោគខ្មែរដែលវែងខ្លាំង', 'Example Cafe', 80);
   expect(mocks.speech).toHaveBeenCalledTimes(2);
   expect(mocks.video).toHaveBeenCalledTimes(1);
   expect(result.narrationAudio.spokenText).toBe('ខ្លី និង ច្បាស់');
@@ -303,9 +316,9 @@ it('shortens an overlong AI scanner script before starting a paid video', async 
 
 it('rewrites a Latin brand in AI scanner speech before synthesis', async () => {
   mocks.shorten.mockResolvedValue('ហាងកាហ្វេរបស់យើង');
-  mocks.speech.mockResolvedValue({ audioUrl: 'audio', duration: 4.2, provider: 'edge' });
+  mocks.speech.mockResolvedValue({ audioUrl: 'audio', duration: 7.2, provider: 'edge' });
   mocks.video.mockResolvedValue({ jobId: 'job' });
-  const upload = uploadStub({ audioDuration: 4.2 });
+  const upload = uploadStub({ audioDuration: 7.2 });
   await startKhmerVideoJob(
     { businessName: 'Dating Cafe & Mart' },
     { script: 'សូមមក Dating Cafe & Mart', prompt: 'Cafe' },
@@ -338,31 +351,50 @@ it('expands a short AI content-plan narration before paying for an eight-second 
   expect(result.narrationAudio).toMatchObject({ duration: 7.1, spokenText: expanded, mediaUrl: 'https://full-audio' });
 });
 
-it('keeps a clear six-second narration without stretching the script', async () => {
-  mocks.speech.mockResolvedValue({ audioUrl: 'audio', duration: 6.4, provider: 'gemini' });
+it('tries a second fuller script when the first revision still ends early', async () => {
+  const first = 'សូមមើលវិធីប្រើផលិតផលនេះឱ្យងាយស្រួល។';
+  const second = 'សូមមើលវិធីប្រើផលិតផលនេះឱ្យងាយស្រួល ហើយសួរយើងពីជំហានបន្ទាប់។';
+  mocks.expand.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  mocks.speech
+    .mockResolvedValueOnce({ audioUrl: 'initial', duration: 4.8 })
+    .mockResolvedValueOnce({ audioUrl: 'first', duration: 6.6 })
+    .mockResolvedValueOnce({ audioUrl: 'second', duration: 7.3, spokenText: second });
   mocks.video.mockResolvedValue({ jobId: 'job' });
-  await startKhmerVideoJob(
-    {}, { script: 'សួស្តី', prompt: 'Product' }, uploadStub(),
+  const upload = vi.fn(async ({ mediaDataUrl }) => ({ mediaUrl: `https://${mediaDataUrl}` }));
+
+  const result = await startKhmerVideoJob(
+    {}, { script: 'សួស្តី', prompt: 'Product demonstration' }, upload,
     { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
   );
-  expect(mocks.expand).not.toHaveBeenCalled();
-  expect(mocks.speech).toHaveBeenCalledTimes(1);
+
+  expect(mocks.expand).toHaveBeenNthCalledWith(2, first, undefined, 6.6);
+  expect(result.narrationAudio).toMatchObject({ duration: 7.3, spokenText: second });
+  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ audioReferenceUrls: ['https://second'] }));
 });
 
-it('rejects a narration that would need an unclear speech rate before video submission', async () => {
-  mocks.speech.mockResolvedValue({ audioUrl: 'audio', duration: 10.2, provider: 'gemini' });
-  await expect(startKhmerVideoJob(
-    {}, { script: 'សួស្តី', prompt: 'Product' }, uploadStub(),
-    { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }] },
-  )).rejects.toThrow('Shorten the spoken text');
-  expect(mocks.video).not.toHaveBeenCalled();
-});
-
-it('keeps the original content-plan narration when the expanded read exceeds eight seconds', async () => {
+it('refuses to publish a very short generated narration when expansion cannot fit', async () => {
   mocks.expand.mockResolvedValue('វីដេអូនេះបង្ហាញផលិតផល និងព័ត៌មានលម្អិតបន្ថែមសម្រាប់អតិថិជន។');
   mocks.speech
     .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 3.2, provider: 'edge' })
     .mockResolvedValueOnce({ audioUrl: 'overlong-audio', duration: 8.7, provider: 'edge' });
+  mocks.video.mockResolvedValue({ jobId: 'job' });
+  const upload = vi.fn(async ({ mediaDataUrl, mediaType }) => ({ mediaUrl: mediaType === 'audio' ? `https://${mediaDataUrl}` : 'https://image' }));
+
+  await expect(startKhmerVideoJob(
+    {}, { script: 'សួស្តី', prompt: 'Product' }, upload,
+    { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
+  )).rejects.toThrow('does not fill this 8-second video');
+
+  expect(mocks.video).not.toHaveBeenCalled();
+});
+
+it('keeps fuller generated words by fitting a slightly long expanded read', async () => {
+  const expanded = 'សូមមើលរបៀបប្រើផលិតផលនេះ និងស្វែងយល់ពីអត្ថប្រយោជន៍របស់វា។';
+  mocks.expand.mockResolvedValue(expanded);
+  mocks.speech
+    .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 3.2, provider: 'edge' })
+    .mockResolvedValueOnce({ audioUrl: 'long-audio', duration: 8.7, provider: 'gemini' })
+    .mockResolvedValueOnce({ audioUrl: 'fitted-audio', duration: 7.4, provider: 'edge', spokenText: expanded });
   mocks.video.mockResolvedValue({ jobId: 'job' });
   const upload = vi.fn(async ({ mediaDataUrl, mediaType }) => ({ mediaUrl: mediaType === 'audio' ? `https://${mediaDataUrl}` : 'https://image' }));
 
@@ -371,8 +403,11 @@ it('keeps the original content-plan narration when the expanded read exceeds eig
     { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
   );
 
-  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ duration: 8, audioReferenceUrls: ['https://short-audio'] }));
-  expect(result.narrationAudio.duration).toBe(3.2);
+  expect(mocks.speech).toHaveBeenNthCalledWith(3, expect.objectContaining({
+    input: expanded, forceEdge: true, edgeRate: expect.stringMatching(/^\+\d+%$/),
+  }));
+  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ audioReferenceUrls: ['https://fitted-audio'] }));
+  expect(result.narrationAudio).toMatchObject({ duration: 7.4, spokenText: expanded });
 });
 
 it('retries an overlong expressive read at a measured Edge rate without changing the script', async () => {

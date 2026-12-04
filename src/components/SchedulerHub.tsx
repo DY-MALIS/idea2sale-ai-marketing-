@@ -12,6 +12,7 @@ import { collection, addDoc, doc, getDocFromServer, serverTimestamp } from 'fire
 import { useLanguage } from '../contexts/LanguageContext';
 import { saveLocalMedia } from '../lib/localMediaStore';
 import { withUploadTimeout } from '../lib/withUploadTimeout';
+import { compressScheduleVideo } from '../lib/compressScheduleVideo';
 import { requireTikTokAutomationConnection, requireYouTubeAutomationConnection } from '../lib/tiktokConnection';
 
 import { useAuth } from '../contexts/AuthContext';
@@ -853,7 +854,37 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     // If Telegram is one of several destinations and no separate Telegram
     // media was chosen, the shared video (required for TikTok/YouTube) is
     // reused for Telegram too rather than asking the user to upload it twice.
-    const effectiveTelegramMedia = telegramMediaFile || (platforms.includes('TELEGRAM') ? (videoFile || imageFile) : null);
+    let uploadVideoFile = videoFile;
+    let effectiveTelegramMedia = telegramMediaFile || (platforms.includes('TELEGRAM') ? (videoFile || imageFile) : null);
+    const needsCompression = !isDemoMode && (
+      (uploadVideoFile?.type.startsWith('video/') && uploadVideoFile.size > TELEGRAM_MEDIA_LIMIT_MB * MB)
+      || (effectiveTelegramMedia?.type.startsWith('video/') && effectiveTelegramMedia.size > TELEGRAM_MEDIA_LIMIT_MB * MB)
+    );
+    if (needsCompression) {
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      setSubmissionStage(language === 'km' ? 'កំពុងបង្រួមវីដេអូសម្រាប់ Telegram…' : 'Compressing video for Telegram…');
+      try {
+        if (uploadVideoFile?.type.startsWith('video/') && uploadVideoFile.size > TELEGRAM_MEDIA_LIMIT_MB * MB) {
+          const original = uploadVideoFile;
+          uploadVideoFile = await compressScheduleVideo(original);
+          setVideoFile(uploadVideoFile);
+          if (effectiveTelegramMedia === original) effectiveTelegramMedia = uploadVideoFile;
+        }
+        if (effectiveTelegramMedia?.type.startsWith('video/') && effectiveTelegramMedia.size > TELEGRAM_MEDIA_LIMIT_MB * MB) {
+          effectiveTelegramMedia = await compressScheduleVideo(effectiveTelegramMedia);
+          setTelegramMediaFile(effectiveTelegramMedia);
+        }
+      } catch (error) {
+        setFormError(language === 'km'
+          ? `មិនអាចបង្រួមវីដេអូនេះបានទេ៖ ${error instanceof Error ? error.message : 'សូមព្យាយាមម្តងទៀត។'}`
+          : `Could not compress this video: ${error instanceof Error ? error.message : 'Please try again.'}`);
+        return;
+      } finally {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    }
     const mediaError = platforms.includes('TELEGRAM') ? validateTelegramMedia(effectiveTelegramMedia, isDemoMode) : null;
     if (mediaError) {
       setFormError(mediaError);
@@ -865,7 +896,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     }
     if (!isDemoMode) {
       const filesToUpload = [
-        ...(requiresVideo ? [videoFile] : []),
+        ...(requiresVideo ? [uploadVideoFile] : []),
         ...(platforms.includes('FACEBOOK') ? [imageFile] : []),
         ...(platforms.includes('TELEGRAM') ? [effectiveTelegramMedia] : []),
       ].filter((file): file is File => file !== null);
@@ -922,11 +953,11 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
       let videoUrl = hostedVideo?.url || '';
       let videoImageKitUrl = '';
       let imageUrl = '';
-      if (requiresVideo && videoFile) {
+      if (requiresVideo && uploadVideoFile) {
         // Facebook fetches the source URL itself, while YouTube and TikTok
         // download it from our server. A single public ImageKit URL works for
         // all four destinations and prevents a second Telegram upload.
-        const uploaded = await uploadMediaViaImageKit(videoFile, idToken);
+        const uploaded = await uploadMediaViaImageKit(uploadVideoFile, idToken);
         videoUrl = uploaded.mediaUrl;
         videoImageKitUrl = uploaded.mediaUrl;
       }
@@ -942,7 +973,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
         telegramMediaType = 'video';
       } else if (platforms.includes('TELEGRAM') && effectiveTelegramMedia) {
         // Reuse the same upload whenever Telegram uses the shared video.
-        if (effectiveTelegramMedia === videoFile && videoImageKitUrl) {
+        if (effectiveTelegramMedia === uploadVideoFile && videoImageKitUrl) {
           telegramMediaUrl = videoImageKitUrl;
           telegramMediaType = 'video';
         } else if (effectiveTelegramMedia === imageFile && imageUrl) {

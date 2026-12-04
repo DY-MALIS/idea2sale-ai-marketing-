@@ -16,6 +16,9 @@ const LANGUAGE_STORAGE_KEY = 'language';
 // picking Khmer never stuck, since nothing persisted it anywhere (unlike the
 // theme, which already saves to localStorage the same way).
 const getInitialLanguage = (): Language => {
+  const requested = typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/pricing'
+    ? new URLSearchParams(window.location.search).get('lang') : null;
+  if (requested === 'km' || requested === 'en') return requested;
   const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(LANGUAGE_STORAGE_KEY) : null;
   return stored === 'km' || stored === 'en' ? stored : 'en';
 };

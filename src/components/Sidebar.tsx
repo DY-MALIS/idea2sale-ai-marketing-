@@ -11,6 +11,7 @@ import {
   TrendingUp,
   Bot,
   ShieldCheck,
+  CreditCard,
   Users,
   MessagesSquare,
   Send,
@@ -102,6 +103,12 @@ const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     {
+      title: language === 'km' ? 'គណនី' : 'Account',
+      items: [
+        { id: 'billing', label: language === 'km' ? 'កញ្ចប់ និងតម្លៃ' : 'Plans & Pricing', icon: CreditCard },
+      ]
+    },
+    {
       title: 'Admin',
       items: [
         { id: 'security-center', label: 'Security Center', icon: ShieldCheck },
@@ -114,7 +121,7 @@ const Sidebar: React.FC<SidebarProps> = ({
       id="app-navigation"
       aria-label="Main navigation"
       className={cn(
-        "fixed inset-y-0 left-0 z-[120] flex h-[100dvh] w-[min(19rem,calc(100vw-4rem))] flex-col overflow-y-auto border-r border-orange-300/15 bg-[linear-gradient(180deg,#17172f_0%,#211b38_55%,#14192c_100%)] text-white/85 shadow-2xl backdrop-blur-xl transition-transform duration-300 ease-out dark:border-orange-300/15 dark:bg-[#101327] dark:text-white/85 lg:z-50 lg:w-72 lg:translate-x-0",
+        "fixed inset-y-0 left-0 z-[120] flex h-[100dvh] w-[min(19rem,calc(100vw-4rem))] flex-col overflow-y-auto border-r border-orange-300/15 bg-[#15152d] text-white/85 shadow-2xl backdrop-blur-xl transition-transform duration-300 ease-out dark:border-orange-300/15 dark:bg-[#101327] dark:text-white/85 lg:z-50 lg:w-72 lg:translate-x-0",
         isOpen ? "translate-x-0" : "-translate-x-full"
       )}
     >
@@ -153,7 +160,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 className={cn(
                   "w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all duration-300 group relative overflow-hidden",
                   activeTab === item.id 
-                    ? "bg-gradient-to-r from-[#f88b3e] to-[#eb6125] text-white shadow-[0_10px_24px_rgba(236,113,48,0.22)]"
+                    ? "bg-gradient-to-r from-orange-500/25 to-orange-500/5 text-white ring-1 ring-inset ring-orange-300/25"
                     : "text-white/75 hover:bg-white/8 hover:text-white dark:text-white/75 dark:hover:bg-white/8"
                 )}
               >
@@ -165,7 +172,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 )}
                 <div className={cn(
                   "transition-colors duration-300",
-                  activeTab === item.id ? "text-white" : "text-orange-200/60 group-hover:text-orange-200 dark:text-orange-200/60 dark:group-hover:text-orange-200"
+                  activeTab === item.id ? "text-orange-300" : "text-orange-200/60 group-hover:text-orange-200 dark:text-orange-200/60 dark:group-hover:text-orange-200"
                 )}>
                   {item.id === 'tiktok' ? (
                     <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" xmlns="http://www.w3.org/2000/svg">
@@ -183,6 +190,16 @@ const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       <div className="p-6 space-y-2">
+        <a
+          href="https://t.me/malis7171"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={onClose}
+          className="flex min-h-11 items-center gap-3 rounded-xl border border-orange-300/25 bg-white/5 px-4 py-3 text-sm font-semibold text-orange-100 transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300"
+        >
+          <Send size={18} aria-hidden="true" />
+          <span>{language === 'km' ? 'មានចម្ងល់? សួរតាម Telegram' : 'Questions? Ask on Telegram'}</span>
+        </a>
         <div className="bg-gradient-to-br from-[#493047] to-[#241a39] p-4 rounded-2xl border border-orange-300/25 mb-6 shadow-lg shadow-black/20">
           <p className="text-xs font-bold text-brand-200 dark:text-brand-300 uppercase tracking-wider mb-1">Pro Plan</p>
           <p className="text-[10px] text-brand-100/70 dark:text-slate-400 mb-3">{t('planProSubtitle')}</p>

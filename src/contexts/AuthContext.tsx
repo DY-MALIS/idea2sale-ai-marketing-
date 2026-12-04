@@ -39,7 +39,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           void u.getIdToken().then((token) => fetch('/api/config/check?action=sync-user', {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
-          })).catch((error) => console.error('Could not synchronize user data:', error));
+          })).then((response) => {
+            if (!response.ok) throw new Error(`User directory sync returned HTTP ${response.status}`);
+          }).catch((error) => console.error('Could not synchronize user data:', error));
         }
         setLoading(false);
       },

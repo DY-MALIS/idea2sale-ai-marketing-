@@ -1,6 +1,7 @@
 import admin, { initFirebaseAdmin } from './_firebaseAdmin.js';
 import { checkRateLimit, getClientIp } from './_rateLimit.js';
 import { uploadMediaDataUrl } from './_imagekitUpload.js';
+import { billingEnabled, billingDenial, reserveBillingUsage } from './_billing.js';
 
 const MODEL = 'google/lyria-3-pro-preview';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -78,6 +79,7 @@ const generateMusic = async (input) => {
   const key = process.env.OPEN_ROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
   const response = await fetch(OPENROUTER_URL, {
     method: 'POST',
+    // Leave time for the media upload within the function's 300s limit.
     signal: AbortSignal.timeout(150000),
     headers: {
       Authorization: `Bearer ${key}`,
@@ -115,7 +117,7 @@ const generateMusic = async (input) => {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
-  if (req.body?.action !== 'start') return res.status(400).json({ error: 'Unknown music action.' });
+  if (req.body?.action !== 'musicStart') return res.status(400).json({ error: 'Unknown music action.' });
   if (!(process.env.OPEN_ROUTER_API_KEY || process.env.OPENROUTER_API_KEY)) {
     return res.status(503).json({ error: 'AI Song is not configured yet. Add OPEN_ROUTER_API_KEY on the server.' });
   }
@@ -151,6 +153,10 @@ export default async function handler(req, res) {
         res.setHeader('Retry-After', String(rate.retryAfterSeconds));
         return res.status(429).json({ error: 'Song generation limit reached. Try again later.', retryAfterSeconds: rate.retryAfterSeconds });
       }
+    }
+    if (billingEnabled()) {
+      const result = await reserveBillingUsage(db, owner.uid, 'music');
+      if (!result.allowed) return billingDenial(res, { ...result, category: 'music' });
     }
     const audioUrl = await generateMusic({ prompt, lyrics: instrumental ? '' : lyrics, instrumental });
     return res.status(200).json({ status: 'COMPLETED', audioUrl });

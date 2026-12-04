@@ -27,6 +27,7 @@ it('keeps separate recovered videos for different English narration', () => {
   expect(videoRequestFingerprint(prompt, [], 4, '16:9', undefined, { resumeNarration: { ...options.resumeNarration, text: 'Goodbye' } })).not.toBe(original);
   expect(videoRequestFingerprint(prompt, [], 4, '16:9', undefined, { resumeNarration: { ...options.resumeNarration, voice: 'onyx' } })).not.toBe(original);
   expect(videoRequestFingerprint(prompt, [], 4, '16:9', undefined, { resumeNarration: { ...options.resumeNarration, audioUrl: 'https://example.com/audio.wav', duration: 2.3 } })).toBe(original);
+  expect(videoRequestFingerprint(prompt, [], 4, '16:9', undefined, { resumeNarration: { ...options.resumeNarration, deliveryStyle: 'news' } })).not.toBe(original);
 });
 
 it('treats a changed product-image selection as a different request', () => {

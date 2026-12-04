@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ edge: vi.fn(), gemini: vi.fn(), designed: vi.fn(), designedConfigured: vi.fn(), transcribe: vi.fn(), geminiTranscribe: vi.fn(), translate: vi.fn(), text: vi.fn() }));
+const mocks = vi.hoisted(() => ({ edge: vi.fn(), gemini: vi.fn(), kiri: vi.fn(), kiriConfigured: vi.fn(), transcribe: vi.fn(), translate: vi.fn(), text: vi.fn() }));
 vi.mock('../../api/_edgeSpeech.js', () => ({ synthesizeKhmerSpeechViaEdge: mocks.edge }));
 vi.mock('../../api/_geminiSpeech.js', () => ({ generateGeminiSpeech: mocks.gemini }));
-vi.mock('../../api/_designedKhmerSpeech.js', () => ({ generateDesignedKhmerSpeech: mocks.designed, isDesignedKhmerSpeechConfigured: mocks.designedConfigured }));
-vi.mock('../../api/_geminiTranscription.js', () => ({ transcribeKhmerSpeechWithGemini: mocks.geminiTranscribe }));
+vi.mock('../../api/_kiriSpeech.js', () => ({ generateKiriSpeech: mocks.kiri, isKiriConfigured: mocks.kiriConfigured }));
 vi.mock('../../api/_openrouter.js', () => ({
   generateTranslateSpeech: mocks.translate,
   generateOpenRouterText: mocks.text,
@@ -14,22 +13,70 @@ import { createKhmerNarration, expandGeneratedKhmerNarration, generateKhmerConve
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 describe('Khmer narration', () => {
   beforeEach(() => { vi.stubEnv('KHMER_TTS_PROVIDER', 'gemini'); });
-  it('uses the verified designed Cambodian voice for a new video', async () => {
-    mocks.designedConfigured.mockReturnValue(true);
-    mocks.designed.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini-designed', voice: 'voice_test', duration: 6 });
-    mocks.geminiTranscribe.mockResolvedValue('សួស្តី');
+  it('uses Kiri for a verified Khmer video narration when the key is configured', async () => {
+    mocks.kiriConfigured.mockReturnValue(true);
+    mocks.kiri.mockResolvedValue({ audioUrl: 'data:audio/mpeg;base64,YXVkaW8=', provider: 'kiri-tts', duration: 6 });
+    mocks.transcribe.mockResolvedValue('សួស្តី');
     const result = await generateKhmerSpeech({ input: 'សួស្តី', voice: 'Female', targetDuration: 8 });
-    expect(result).toMatchObject({ provider: 'gemini-designed', spokenText: 'សួស្តី' });
+    expect(result).toMatchObject({ provider: 'kiri-tts', spokenText: 'សួស្តី' });
     expect(mocks.gemini).not.toHaveBeenCalled();
     expect(mocks.edge).not.toHaveBeenCalled();
   });
-  it('keeps a verified backup if the designed voice is unavailable', async () => {
-    mocks.designedConfigured.mockReturnValue(true);
-    mocks.designed.mockRejectedValue(new Error('voice unavailable'));
+  it('reports when Kiri fails and Gemini supplies the video voice', async () => {
+    mocks.kiriConfigured.mockReturnValue(true);
+    mocks.kiri.mockRejectedValue(new Error('service unavailable'));
     mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
-    mocks.geminiTranscribe.mockResolvedValue('សួស្តី');
+    mocks.transcribe.mockResolvedValue('សួស្តី');
     const result = await generateKhmerSpeech({ input: 'សួស្តី', targetDuration: 8 });
-    expect(result).toMatchObject({ provider: 'gemini', fallbackReason: expect.stringContaining('backup voice') });
+    expect(result).toMatchObject({ provider: 'gemini', fallbackReason: expect.stringContaining('Kiri') });
+  });
+  it('leaves live conversation speech on its existing voice', async () => {
+    mocks.kiriConfigured.mockReturnValue(true);
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    const result = await generateKhmerConversationSpeech({ input: 'សួស្តី' });
+    expect(result.provider).toBe('gemini');
+    expect(mocks.kiri).not.toHaveBeenCalled();
+  });
+  it('retries the natural male voice when the first Khmer transcription is inconclusive', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockResolvedValueOnce('Hello everyone').mockResolvedValueOnce('Hello everyone')
+      .mockResolvedValueOnce('សួស្តីអ្នកទាំងអស់គ្នា');
+    const result = await generateKhmerSpeech({ input: 'សួស្តីអ្នកទាំងអស់គ្នា', voice: 'onyx', requireVerifiedLanguage: true, preferNaturalVoice: true });
+    expect(result).toMatchObject({ provider: 'gemini', spokenText: 'សួស្តីអ្នកទាំងអស់គ្នា' });
+    expect(mocks.gemini).toHaveBeenCalledTimes(2);
+    expect(mocks.gemini.mock.calls[0][0]).toMatchObject({ voiceOverride: 'Achird', performanceStyle: expect.stringContaining('relaxed conversation') });
+    expect(mocks.edge).not.toHaveBeenCalled();
+  });
+  it('uses the reference-matched male voice only when standalone Voice requests it', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockResolvedValue('សួស្តី');
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice: 'onyx', voiceNameOverride: 'Charon', requireVerifiedLanguage: true });
+    expect(result.provider).toBe('gemini');
+    expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Charon' }));
+    expect(mocks.edge).not.toHaveBeenCalled();
+  });
+  it('does not replace natural Khmer Voice with a synthetic backup when verification fails', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockResolvedValue('Hello everyone');
+    await expect(generateKhmerSpeech({ input: 'សួស្តី', requireVerifiedLanguage: true }))
+      .rejects.toThrow('Could not generate a natural Khmer voice');
+    expect(mocks.edge).not.toHaveBeenCalled();
+  });
+  it('keeps the natural voice when the speech recognizer is unavailable', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockRejectedValue(new Error('STT timeout'));
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice: 'onyx', requireVerifiedLanguage: true, preferNaturalVoice: true });
+    expect(result).toMatchObject({ provider: 'gemini', spokenText: 'សួស្តី', fallbackReason: expect.stringContaining('could not verify') });
+    expect(mocks.gemini).toHaveBeenCalledTimes(1);
+    expect(mocks.edge).not.toHaveBeenCalled();
+  });
+  it('accepts a recognizably Khmer natural voice when transcription misses a few words', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockResolvedValue('សួស្តីអ្នកទាំងអស់');
+    const result = await generateKhmerSpeech({ input: 'សួស្តីអ្នកទាំងអស់គ្នា', requireVerifiedLanguage: true, preferNaturalVoice: true });
+    expect(result.provider).toBe('gemini');
+    expect(mocks.gemini).toHaveBeenCalledTimes(1);
+    expect(mocks.edge).not.toHaveBeenCalled();
   });
   it('uses Edge directly only with the explicit opt-out (KHMER_TTS_PROVIDER=edge)', async () => {
     vi.stubEnv('KHMER_TTS_PROVIDER', 'edge');
@@ -77,7 +124,7 @@ describe('Khmer narration', () => {
     const result = await generateKhmerSpeech({ input: script, preferNaturalVoice: true, edgeRate: '+0%' });
     expect(result).toMatchObject({ provider: 'gemini', spokenText: script });
     expect(mocks.transcribe).not.toHaveBeenCalled();
-    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('relaxed phrasing');
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('relaxed conversation');
     expect(mocks.edge).not.toHaveBeenCalled();
   });
   it('uses a clear Khmer voice if the Agent conversation call itself fails outright', async () => {
@@ -95,45 +142,47 @@ describe('Khmer narration', () => {
     expect(await generateKhmerSpeech({ input: 'សួស្តី', voice: 'onyx', performanceStyle: 'warm', context: 'training' }))
       .toMatchObject({ audioUrl: 'natural-khmer', provider: 'gemini', spokenText: 'សួស្តី' });
     expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({
-      input: 'សួស្តី', voice: 'onyx', performanceStyle: expect.stringContaining('warm'), context: 'training',
+      input: 'សួស្តី', voice: 'onyx', performanceStyle: expect.stringContaining('crisp initial and final consonants'), context: 'training',
     }));
     expect(mocks.edge).not.toHaveBeenCalled();
   });
-
-  it('asks narration for natural phrasing and gentle emphasis', async () => {
-    mocks.gemini.mockResolvedValue({ audioUrl: 'natural-khmer', provider: 'gemini' });
-    await generateKhmerSpeech({ input: 'សួស្តី' });
-    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('gentle emphasis');
+  it('keeps the news delivery direction through the Khmer speech adapter', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'news-khmer', provider: 'gemini' });
+    await generateKhmerSpeech({ input: 'ព័ត៌មានថ្មីនៅកម្ពុជា។', deliveryStyle: 'news', performanceStyle: 'Composed explanation.' });
+    expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({
+      deliveryStyle: 'news',
+      performanceStyle: expect.stringContaining('brief breath-sized pauses between meaningful clauses'),
+    }));
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('Composed explanation.');
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).not.toContain('social-video pace');
   });
 
-  it('uses Despina for female video narration while keeping Live Agent on Aoede', async () => {
+  it('asks narration for natural rising-and-falling intonation, not a flat monotone read', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'natural-khmer', provider: 'gemini' });
+    await generateKhmerSpeech({ input: 'សួស្តី' });
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('pitch genuinely rising and falling like a real person talking');
+  });
+
+  it('uses the exact same Aoede/Achird Gemini voice pair as Live Agent for narration too, not Gemini\'s default Kore/Charon', async () => {
+    // "Primary provider is Gemini" alone isn't "sounds like Live Agent" --
+    // Gemini has several distinct voice presets, and generateGeminiSpeech
+    // falls back to Kore/Charon unless voiceOverride is set. The user
+    // specifically compared narration to Live Agent's voice and asked for
+    // narration to match it, not just share the same provider.
     mocks.gemini.mockResolvedValue({ audioUrl: 'natural-khmer', provider: 'gemini' });
     await generateKhmerSpeech({ input: 'សួស្តី', voice: 'Female' });
-    expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Despina' }));
-    mocks.gemini.mockClear();
-    await generateKhmerConversationSpeech({ input: 'សួស្តី', voice: 'Female' });
     expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Aoede' }));
     mocks.gemini.mockClear();
     await generateKhmerSpeech({ input: 'សួស្តី', voice: 'Male' });
     expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Achird' }));
   });
 
-  it('keeps verified Gemini speech without waiting for Chirp', async () => {
-    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
-    mocks.geminiTranscribe.mockResolvedValue('សួស្តី');
-    const result = await generateKhmerSpeech({ input: 'សួស្តី', targetDuration: 8 });
-    expect(result.provider).toBe('gemini');
-    expect(mocks.geminiTranscribe).toHaveBeenCalledTimes(1);
-    expect(mocks.transcribe).not.toHaveBeenCalled();
-    expect(mocks.edge).not.toHaveBeenCalled();
-  });
-
   it('asks the voice to preserve every word while fitting the target clip', async () => {
     mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
     mocks.transcribe.mockResolvedValue('សួស្តី');
     await generateKhmerSpeech({ input: 'សួស្តី', targetDuration: 6 });
-    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('about 5.85 seconds');
-    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('every word');
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('within 5.85 seconds');
+    expect(mocks.gemini.mock.calls[0][0].performanceStyle).toContain('Do not omit, abbreviate or cut off any word');
     expect(mocks.transcribe).toHaveBeenCalledTimes(1);
     expect(mocks.transcribe).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 18_000 }));
   });
@@ -295,9 +344,10 @@ describe('Khmer narration', () => {
     mocks.text.mockResolvedValue('\u1780');
     await createKhmerNarration('competitor research', 8, 'DGACADEMY');
     expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining('aiming for 64-84 total characters'),
+      prompt: expect.stringContaining('aiming for 80-100 total characters'),
     }));
-    expect(mocks.text.mock.calls[0][0].prompt).toContain('two connected short clauses');
+    expect(mocks.text.mock.calls[0][0].prompt).toContain('two or three connected short clauses');
+    expect(mocks.text.mock.calls[0][0].prompt).toContain('attention-grabbing question or observation');
     expect(mocks.text.mock.calls[0][0].prompt).toContain('DGACADEMY');
   });
   it('rewrites a measured short content-plan line for most of an eight-second clip', async () => {
@@ -305,7 +355,7 @@ describe('Khmer narration', () => {
     mocks.text.mockResolvedValue(fuller);
     expect(await expandGeneratedKhmerNarration('សួស្តី', 'ហាងសាកល្បង', 3.2)).toBe(fuller);
     expect(mocks.text.mock.calls[0][0].prompt).toContain('spoken in 3.2 seconds');
-    expect(mocks.text.mock.calls[0][0].prompt).toContain('6.5 to 7.5 seconds');
+    expect(mocks.text.mock.calls[0][0].prompt).toContain('7.1 to 7.7 seconds');
   });
   it('rewrites an AI plan line with a Latin brand into spoken Khmer', async () => {
     mocks.text.mockResolvedValue('សូមមកហាងកាហ្វេរបស់យើង។');

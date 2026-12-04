@@ -14,10 +14,10 @@ const musicPresets = [
 ] as const;
 
 const musicRequest = async (token: string, body: Record<string, unknown>) => {
-  const response = await fetch('/api/music', {
+  const response = await fetch('/api/ai', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action: 'start', ...body }),
+    body: JSON.stringify({ action: 'musicStart', ...body }),
     signal: AbortSignal.timeout(290000),
   });
   const data = await response.json().catch(() => ({}));
@@ -44,7 +44,11 @@ export default function SongCreator() {
   const storageKey = user?.uid ? `aime_song_audio_${user.uid}` : '';
 
   useEffect(() => {
-    setAudioUrl(storageKey ? sessionStorage.getItem(storageKey) : null);
+    try {
+      setAudioUrl(storageKey ? sessionStorage.getItem(storageKey) : null);
+    } catch {
+      setAudioUrl(null);
+    }
   }, [storageKey]);
 
   const generate = async () => {
@@ -59,8 +63,6 @@ export default function SongCreator() {
     }
     setStarting(true);
     setError('');
-    setAudioUrl(null);
-    sessionStorage.removeItem(storageKey);
     try {
       const token = await user.getIdToken();
       const musicDirection = musicMode === 'preset'
@@ -71,7 +73,7 @@ export default function SongCreator() {
         : `Sing in ${vocalLanguage} with a natural ${voice} voice. Keep the lyrics in ${vocalLanguage}.`} Clear melody and professional arrangement.`;
       const result = await musicRequest(token, { prompt, lyrics: instrumental ? '' : lyrics.trim(), instrumental });
       if (!result.audioUrl) throw new Error('Music service did not return an audio file.');
-      sessionStorage.setItem(storageKey, result.audioUrl);
+      try { sessionStorage.setItem(storageKey, result.audioUrl); } catch { /* playback still works */ }
       setAudioUrl(result.audioUrl);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Song generation failed.');
@@ -151,16 +153,16 @@ export default function SongCreator() {
     <div className="glass flex min-h-[420px] flex-col rounded-[2.5rem] p-6 lg:col-span-7 lg:p-8">
       <h3 className="flex items-center gap-2 text-xl font-bold text-brand-700 dark:text-brand-300"><Music2 size={22} />{km ? 'លទ្ធផលបទចម្រៀង' : 'Song result'}</h3>
       <div className="flex flex-1 flex-col items-center justify-center gap-5 text-center">
-        {audioUrl ? <>
+        {starting ? <>
+          <Loader2 size={44} className="animate-spin text-brand-500" />
+          <p className="text-brand-700 dark:text-brand-300">{km ? 'កំពុងបង្កើតតន្ត្រី និងសំឡេងច្រៀង...' : 'Generating music and vocals...'}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{km ? 'សូមបើកផ្ទាំងនេះរហូតដល់បទចម្រៀងរួចរាល់។' : 'Keep this browser tab open until your song is ready.'}</p>
+        </> : audioUrl ? <>
           <Music2 size={52} className="text-brand-500" />
           <audio src={audioUrl} controls className="w-full max-w-xl" />
           <a href={audioUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-brand-300 px-4 py-2 font-semibold text-brand-700 dark:text-brand-300">
             <Download size={17} />{km ? 'បើក MP3 ដើម្បីទាញយក' : 'Open MP3 to download'}
           </a>
-        </> : starting ? <>
-          <Loader2 size={44} className="animate-spin text-brand-500" />
-          <p className="text-brand-700 dark:text-brand-300">{km ? 'កំពុងបង្កើតតន្ត្រី និងសំឡេងច្រៀង...' : 'Generating music and vocals...'}</p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{km ? 'សូមបើកផ្ទាំងនេះរហូតដល់បទចម្រៀងរួចរាល់។' : 'Keep this browser tab open until your song is ready.'}</p>
         </> : <><Sparkles size={48} className="text-brand-300" /><p className="text-slate-500 dark:text-slate-400">{km ? 'បទចម្រៀងរបស់អ្នកនឹងបង្ហាញនៅទីនេះ។' : 'Your song will appear here.'}</p></>}
       </div>
     </div>

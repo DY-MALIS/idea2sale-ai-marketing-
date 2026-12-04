@@ -1,5 +1,6 @@
 import { generateOpenRouterImage, startOpenRouterVideo } from './_openrouter.js';
 import { expandGeneratedKhmerNarration, generateKhmerSpeech, shortenGeneratedKhmerNarration } from './_khmerNarration.js';
+import { narrationEmotionDirection } from '../shared/voiceDelivery.js';
 import { trimVideoNarrationSilence } from './_videoNarrationTiming.js';
 import {
   assertVideoGenerationWithinBudget,
@@ -15,6 +16,7 @@ import { foodPreparationGuidance } from '../shared/foodCreativeGuidance.js';
 
 const MIN_KHMER_CLIP_DURATION = 4;
 const MAX_KHMER_CLIP_DURATION = 8;
+const MIN_GENERATED_NARRATION_DURATION = 7;
 const VIDEO_START_DEADLINE_MS = 275_000;
 const VIDEO_SUBMISSION_RESERVE_MS = 90_000;
 const VIDEO_PREPARATION_MAX_MS = 180_000;
@@ -126,7 +128,8 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
   const speechOptions = {
     input: spokenScript,
     voice: item.voiceGender || 'Female',
-    performanceStyle: speech.performanceStyle || item.performanceStyle || '',
+    performanceStyle: speech.performanceStyle || item.performanceStyle || narrationEmotionDirection(spokenScript),
+    ...(item.deliveryStyle === 'news' ? { deliveryStyle: 'news' } : {}),
     context: item.prompt || speech.prompt || '',
     targetDuration: duration,
   };
@@ -139,37 +142,8 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     measuredDuration = Number(audio.duration || uploadedNarration.duration);
   }
 
-  // Content-plan and scanner scripts are AI-authored. If the first read ends
-  // well before an 8-second clip, try one fuller script before paying for the
-  // video. Never rewrite manually supplied narration or replace a usable read
-  // with a second take that is too long or no fuller than the first.
-  if (allowScriptShortening && duration === 8 && measuredDuration > 0 && measuredDuration < 5.8
-    && Date.now() - preparationStartedAt < 90_000) {
-    try {
-      const expandedScript = await expandGeneratedKhmerNarration(spokenScript, item.businessName, measuredDuration);
-      if (expandedScript && expandedScript !== spokenScript) {
-        const expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
-        let expandedDuration = Number(expandedAudio.duration);
-        let expandedUpload;
-        if (!(expandedDuration > 0) || expandedDuration <= MAX_KHMER_CLIP_DURATION) {
-          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
-          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
-        }
-        if (expandedDuration > measuredDuration + 0.5 && expandedDuration <= MAX_KHMER_CLIP_DURATION) {
-          spokenScript = expandedScript;
-          speechOptions.input = expandedScript;
-          audio = expandedAudio;
-          uploadedNarration = expandedUpload;
-          measuredDuration = expandedDuration;
-        }
-      }
-    } catch (error) {
-      console.warn('Could not expand short content-plan narration; keeping the verified original:', error?.message || error);
-    }
-  }
-
   if (measuredDuration > MAX_KHMER_CLIP_DURATION && allowScriptShortening && !scriptShortened) {
-    spokenScript = await shortenGeneratedKhmerNarration(spokenScript, item.businessName, 45);
+    spokenScript = await shortenGeneratedKhmerNarration(spokenScript, item.businessName, 80);
     speechOptions.input = spokenScript;
     audio = await trimVideoNarrationSilence(await generateKhmerSpeech(speechOptions));
     measuredDuration = Number(audio.duration);
@@ -190,12 +164,9 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
       (/\p{L}/u.test(character) && !/\p{Script=Khmer}/u.test(character)) || /\p{N}/u.test(character))) {
       throw new Error('The mixed-script narration is longer than the 8-second video. Shorten the text and try again.');
     }
-    const currentRateFactor = /edge-/i.test(String(audio.provider || audio.model || '')) ? 1.04 : 1;
-    const requiredRatePercent = Math.max(14,
-      Math.ceil(((currentRateFactor * measuredDuration) / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 2);
-    if (requiredRatePercent > 20) {
-      throw new Error('Khmer narration is too long for a clear 8-second video. Shorten the spoken text and try again.');
-    }
+    const currentRateFactor = /edge-/i.test(String(audio.provider || audio.model || '')) ? 1.12 : 1;
+    const requiredRatePercent = Math.min(35, Math.max(14,
+      Math.ceil(((currentRateFactor * measuredDuration) / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 2));
     audio = await trimVideoNarrationSilence(await generateKhmerSpeech({
       ...speechOptions,
       forceEdge: true,
@@ -203,6 +174,56 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     }));
     uploadedNarration = await uploadMediaDataUrl({ mediaDataUrl: audio.audioUrl, mediaType: 'audio' });
     measuredDuration = Number(audio.duration || uploadedNarration.duration);
+  }
+
+  // Measure the real, silence-trimmed waveform. Character counts alone let
+  // the example Telegram video speak for only about five of its eight seconds.
+  // AI-written scripts may be revised twice before any paid video submission;
+  // manually entered words are left exactly as supplied.
+  if (allowScriptShortening && duration === 8) {
+    for (let attempt = 0; attempt < 2 && measuredDuration > 0
+      && measuredDuration < MIN_GENERATED_NARRATION_DURATION
+      && Date.now() - preparationStartedAt < 145_000; attempt += 1) {
+      try {
+        const expandedScript = await expandGeneratedKhmerNarration(spokenScript, item.businessName, measuredDuration);
+        if (!expandedScript || expandedScript === spokenScript) break;
+        let expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
+        let expandedDuration = Number(expandedAudio.duration);
+        let expandedUpload;
+        if (!(expandedDuration > 0) || expandedDuration <= MAX_KHMER_CLIP_DURATION) {
+          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
+          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
+        }
+        // A slightly long read can keep all its words with a measured faster
+        // Edge take. The final acceptance still requires a natural seven-second
+        // read, so an excessively sped-up take is never forced into the result.
+        if (expandedDuration > MAX_KHMER_CLIP_DURATION && expandedDuration <= 10.5
+          && Date.now() - preparationStartedAt < 150_000) {
+          const rate = Math.min(35, Math.max(14,
+            Math.ceil((expandedDuration / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 3));
+          expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({
+            ...speechOptions, input: expandedScript, forceEdge: true, edgeRate: `+${rate}%`,
+          }));
+          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
+          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
+        }
+        if (expandedDuration > measuredDuration + 0.2 && expandedDuration <= MAX_KHMER_CLIP_DURATION) {
+          spokenScript = expandedScript;
+          speechOptions.input = expandedScript;
+          audio = expandedAudio;
+          uploadedNarration = expandedUpload;
+          measuredDuration = expandedDuration;
+        } else {
+          break;
+        }
+      } catch (error) {
+        console.warn('Could not expand short generated narration:', error?.message || error);
+        break;
+      }
+    }
+    if (measuredDuration > 0 && measuredDuration < MIN_GENERATED_NARRATION_DURATION) {
+      throw new Error('The generated narration does not fill this 8-second video. Add a fuller spoken script and try again; no paid video job was started.');
+    }
   }
 
   const narrationAudio = { ...uploadedNarration, duration: measuredDuration };

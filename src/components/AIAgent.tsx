@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, CalendarClock, Check, ChevronDown, Copy, History, Image as ImageIcon, ImagePlus, Loader2, Mic, MicOff, PenLine, RefreshCw, Send, Sparkles, Trash2, TrendingUp, UserRound, Video, X, Zap } from 'lucide-react';
+import { Bot, CalendarClock, Check, ChevronDown, Copy, History, Image as ImageIcon, ImagePlus, Loader2, Mic, MicOff, RefreshCw, Send, Sparkles, Trash2, UserRound, Video, X, Zap } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { AnimatePresence, motion } from 'motion/react';
 import { collection, doc, getDoc, onSnapshot, query, setDoc, serverTimestamp, where } from 'firebase/firestore';
@@ -84,8 +84,7 @@ const normalizePlanItems = (value: unknown): PlanItem[] => (Array.isArray(value)
   aspectRatio: ['9:16', '16:9', '1:1', '3:4'].includes(item.aspectRatio) ? item.aspectRatio : item.type === 'video' ? '9:16' : '1:1',
   productImageUrl: String(item.productImageUrl || ''),
   productImageLabel: String(item.productImageLabel || ''),
-  scriptEditedByUser: item.scriptEditedByUser === true,
-  selected: item.selected !== false,
+  selected: true,
 }));
 
 interface SavedPlanItem {
@@ -114,9 +113,6 @@ interface SavedPlanItem {
   publishDestinationsQueued?: string[];
   publishDestinationsSkipped?: string[];
   autoPublishDestinations?: boolean;
-  approvalRequired?: boolean;
-  approvalReviewWarnings?: string[];
-  approvalQueueError?: string;
   tiktokDirectPostConsent?: boolean;
   tiktokCommercialDisclosure?: boolean;
   tiktokOwnBrand?: boolean;
@@ -240,7 +236,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceConnecting, setVoiceConnecting] = useState(false);
   const [voiceProcessing, setVoiceProcessing] = useState(false);
-  const [voiceTransport, setVoiceTransport] = useState<'connecting' | 'live' | 'clear' | 'fallback' | null>(null);
+  const [voiceTransport, setVoiceTransport] = useState<'connecting' | 'live' | 'fallback' | null>(null);
   const [voiceConnectionError, setVoiceConnectionError] = useState('');
   // The voice orb UI replaces the chat transcript while a call is active, so
   // without this the user never sees what was just said or created -- only
@@ -299,12 +295,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     return [headline, request.headline, request.voiceOverText, request.cta].filter((part) => part && part.trim()).join('\n\n');
   };
 
-  const startFallbackVoice = (session: number, approvedKhmerVoiceOrReason: boolean | string = false) => {
+  const startFallbackVoice = (session: number, reason = '') => {
     if (session !== voiceSessionRef.current || !voiceActiveRef.current) return;
     if (fallbackSessionRef.current) return;
-    const approvedKhmerVoice = approvedKhmerVoiceOrReason === true;
-    setVoiceConnectionError(typeof approvedKhmerVoiceOrReason === 'string' ? approvedKhmerVoiceOrReason : '');
-    setVoiceTransport(approvedKhmerVoice ? 'clear' : 'fallback');
+    setVoiceConnectionError(reason);
+    setVoiceTransport('fallback');
     geminiLiveActiveRef.current = false;
     geminiLiveSessionRef.current = null;
     const audioElement = fallbackAudioRef.current || new Audio();
@@ -313,7 +308,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       audioElement,
       languageHint: () => voiceInputLanguageRef.current,
       voiceGenderHint: () => voiceGenderRef.current,
-      onUnclearSpeech: (message) => setVoiceCaption(message),
       onListening: () => { setVoiceConnecting(false); setVoiceProcessing(false); setIsSpeaking(false); },
       onThinking: () => setVoiceProcessing(true),
       onSpeaking: () => { setVoiceProcessing(false); setIsSpeaking(true); },
@@ -536,14 +530,14 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       }
 
       const geminiSession = await connectGeminiLive(data.token, data.model, playbackContext, {
-        onFacebookLookup: async (url) => {
-          if (!user && !url) throw new Error('Sign in to read your saved Facebook Page.');
-          const idToken = user ? await user.getIdToken() : '';
+        onFacebookLookup: async () => {
+          if (!user) throw new Error('Sign in to read your Facebook Page.');
+          const idToken = await user.getIdToken();
           const lookup = await fetch('/api/ai', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
             signal: controller.signal,
-            body: JSON.stringify({ action: 'liveFacebookRead', url: url || undefined }),
+            body: JSON.stringify({ action: 'liveFacebookRead' }),
           });
           const page = await lookup.json().catch(() => ({}));
           if (!lookup.ok) throw new Error(page.error || 'Could not read the connected Facebook Page.');
@@ -609,9 +603,9 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const voiceSessionRef = useRef(0);
   const voiceCommandMountedRef = useRef(true);
   const [businessContext, setBusinessContext] = useState<AgentBusinessContext | null>(null);
-  // Speech language is independent of the UI language. This Cambodian agent
-  // starts in Khmer even when the interface is displayed in English.
-  const [voiceInputLanguage, setVoiceInputLanguage] = useState<'auto' | 'km' | 'en'>('km');
+  // Speech language is independent of the UI language. Auto allows Khmer,
+  // English, and mixed turns; explicit choices guide the live audio model.
+  const [voiceInputLanguage, setVoiceInputLanguage] = useState<'auto' | 'km' | 'en'>(language === 'km' ? 'km' : 'auto');
   const voiceInputLanguageRef = useRef(voiceInputLanguage);
   // Picks both which Gemini voice speaks (Achird/Aoede) and the gendered
   // delivery style sent alongside it (firm for male, gentle for female) --
@@ -650,9 +644,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planEditNotice, setPlanEditNotice] = useState<string | null>(null);
   const [planSavedCount, setPlanSavedCount] = useState<number | null>(null);
-  const [planSavedTypes, setPlanSavedTypes] = useState({ images: 0, videos: 0 });
   const [savedPlanItems, setSavedPlanItems] = useState<SavedPlanItem[]>([]);
-  const [approvalBotLinked, setApprovalBotLinked] = useState<boolean | null>(null);
   const planFileInputRef = useRef<HTMLInputElement>(null);
   const planSectionRef = useRef<HTMLElement>(null);
 
@@ -734,9 +726,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
               publishDestinationsQueued: Array.isArray(data.publishDestinationsQueued) ? data.publishDestinationsQueued : undefined,
               publishDestinationsSkipped: Array.isArray(data.publishDestinationsSkipped) ? data.publishDestinationsSkipped : undefined,
               autoPublishDestinations: data.autoPublishDestinations === true,
-              approvalRequired: data.approvalRequired === true,
-              approvalReviewWarnings: Array.isArray(data.approvalReviewWarnings) ? data.approvalReviewWarnings : [],
-              approvalQueueError: String(data.approvalQueueError || ''),
               tiktokDirectPostConsent: data.tiktokDirectPostConsent === true,
               tiktokCommercialDisclosure: data.tiktokCommercialDisclosure === true,
               tiktokOwnBrand: data.tiktokOwnBrand === true,
@@ -748,19 +737,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       (error) => console.error('Content plan status listener failed:', error),
     );
     return () => unsubscribe();
-  }, [user, isDemoMode]);
-
-  useEffect(() => {
-    if (isDemoMode || !user) {
-      setApprovalBotLinked(null);
-      return;
-    }
-    return onSnapshot(doc(db, 'telegram_approval_links', user.uid),
-      (snapshot) => setApprovalBotLinked(snapshot.exists()),
-      (error) => {
-        console.error('Telegram approval link listener failed:', error);
-        setApprovalBotLinked(null);
-      });
   }, [user, isDemoMode]);
   // Guards against overwriting the just-loaded saved conversation with an empty
   // autosave that could otherwise fire before the initial load resolves.
@@ -1091,8 +1067,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     setPlanExtracting(true);
     setPlanError(null);
     setPlanSavedCount(null);
-    setPlanSavedTypes({ images: 0, videos: 0 });
-    setPlanTikTokConsent(false);
     setPlanEditNotice(null);
     try {
       const response = await fetch('/api/ai', {
@@ -1179,12 +1153,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     setPlanItems((items) => items.map((item, i) => (i === index ? { ...item, time } : item)));
   };
 
-  const updatePlanType = (index: number, type: PlanItem['type']) => {
-    setPlanItems((items) => items.map((item, i) => (i === index
-      ? { ...item, type, aspectRatio: type === 'video' ? '9:16' : '1:1' }
-      : item)));
-  };
-
   const updatePlanNarration = (index: number, voiceOverText: string) => {
     setPlanItems((items) => items.map((item, i) => (i === index ? { ...item, voiceOverText, scriptEditedByUser: true } : item)));
   };
@@ -1194,10 +1162,39 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
     setPlanItems((items) => items.map((item, i) => (i === index ? { ...item, productImageUrl, productImageLabel } : item)));
   };
 
+  const createPlanVideoNow = (item: PlanItem) => {
+    if (!user || isDemoMode) {
+      notify(videoSignInMessage(), 'error');
+      return;
+    }
+    try {
+      triggerCreativeAutomation({
+        ready: true,
+        kind: 'video',
+        prompt: item.prompt,
+        platform: 'General',
+        aspectRatio: item.aspectRatio || '9:16',
+        duration: 8,
+        voiceOverWanted: true,
+        voiceOverText: item.voiceOverText,
+        voiceGender: item.voiceGender || 'Female',
+        performanceStyle: item.performanceStyle || '',
+      }, 'km');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not start this video.', 'error');
+    }
+  };
+
   const handleSavePlan = async () => {
     if (!user || isDemoMode) return;
     const selectedItems = planItems.filter((item) => item.selected);
     if (!selectedItems.length) return;
+    if (selectedItems.some((item) => item.type === 'video') && !planTikTokConsent) {
+      setPlanError(language === 'km'
+        ? 'សូមយល់ព្រមលក្ខខណ្ឌ TikTok Direct Post មុនរក្សាទុកវីដេអូក្នុងផែនការ។'
+        : 'Agree to TikTok Direct Post before saving videos in the plan.');
+      return;
+    }
     if (selectedItems.some((item) => item.type === 'video' && !/[\u1780-\u17ff]/u.test(item.voiceOverText || ''))) {
       setPlanError(language === 'km' ? 'សូមដាក់អត្ថបទនិយាយជាភាសាខ្មែរសម្រាប់វីដេអូ ៨ វិនាទី។' : 'Add Khmer narration for each 8-second video before saving.');
       return;
@@ -1238,10 +1235,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       setPlanItems([]);
       setPlanLink('');
       setPlanSavedCount(data.savedCount);
-      setPlanSavedTypes({
-        images: selectedItems.filter((item) => item.type === 'image').length,
-        videos: selectedItems.filter((item) => item.type === 'video').length,
-      });
       if (data.schedulingWarning) setPlanError(data.schedulingWarning);
       setPlanTikTokConsent(false);
     } catch (error) {
@@ -1498,7 +1491,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
           platform: 'Auto',
           mode: 'auto',
           liveVoice: spoken,
-          voiceLanguage: spoken ? voiceInputLanguageRef.current : undefined,
           language,
           detectedLanguage: message ? detectMessageLanguage(message) : language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1533,6 +1525,8 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       updateMessages([...pendingMessages, assistantMessage]);
 
       if (data.audioScript && !videoNeedsSignIn) {
+        const audioScript = String(data.audioScript).trim();
+        const audioLanguage = /[\u1780-\u17FF]/u.test(audioScript) ? 'Khmer' : 'English';
         const audioController = new AbortController();
         audioControllersRef.current.add(audioController);
         void (async () => {
@@ -1540,12 +1534,17 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             const audioResponse = await fetch('/api/ai', {
               method: 'POST', signal: audioController.signal,
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'ttsGenerate', input: String(data.audioScript).slice(0, 500), voice: voiceGenderRef.current === 'Male' ? 'onyx' : 'alloy', languageHint: message ? detectMessageLanguage(message) : language }),
+              body: JSON.stringify({ action: 'ttsGenerate', input: audioScript, voice: voiceGenderRef.current === 'Male' ? 'onyx' : 'alloy', languageHint: audioLanguage, strictVoiceLanguage: audioLanguage === 'Khmer' }),
             });
             const audioData = await audioResponse.json();
             if (!audioResponse.ok || !audioData.audioUrl) throw new Error(audioData.error || 'Audio generation failed.');
             if (messagesRef.current.includes(assistantMessage)) {
-              updateMessages(messagesRef.current.map((item) => item === assistantMessage ? { ...item, audioPending: false, audioUrl: audioData.audioUrl } : item));
+              updateMessages(messagesRef.current.map((item) => item === assistantMessage ? {
+                ...item, audioPending: false, audioUrl: audioData.audioUrl,
+                content: audioData.verificationInconclusive
+                  ? `${answer}\n\n${language === 'km' ? 'សូមស្តាប់ពិនិត្យសំឡេងនេះ៖ ប្រព័ន្ធមិនអាចផ្ទៀងផ្ទាត់ពាក្យនិយាយបាន។' : 'Please review this audio: the spoken words could not be verified automatically.'}`
+                  : item.content,
+              } : item));
             }
           } catch (audioError: any) {
             if (audioError?.name !== 'AbortError' && messagesRef.current.includes(assistantMessage)) {
@@ -1600,36 +1599,24 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   }, [activeSessionId, conversationSessions, messages]);
 
   return (
-    <div className="agent-dashboard max-w-7xl mx-auto space-y-5 pb-12">
+    <div className="max-w-7xl mx-auto space-y-8">
       <ToastHost />
       {documentDialog && <AgentDocumentDialog document={documentDialog} language={language} onDownload={handleDocumentDownload} onClose={() => setDocumentDialog(null)} />}
-      <header className="agent-hero flex flex-col gap-2 rounded-[2rem] px-5 py-8 sm:px-9 sm:py-10">
-        <h2 className="flex max-w-3xl items-center gap-3 font-display text-3xl font-extrabold tracking-tight text-[#35180f] dark:text-white sm:text-4xl lg:text-5xl">
+      <header className="flex flex-col gap-2">
+        <h2 className="text-4xl font-display font-bold text-brand-700 dark:text-brand-300 tracking-tight flex items-center gap-3">
           {text.title}
-          <Sparkles className="shrink-0 text-orange-500" size={34} />
+          <Sparkles className="text-brand-500" size={34} />
         </h2>
-        <p className="max-w-2xl text-base leading-relaxed text-[#49332e] dark:text-slate-200 sm:text-lg">{text.subtitle}</p>
-        <div className="mt-5 flex max-w-3xl flex-wrap gap-2.5">
-          {[
-            { icon: PenLine, label: language === 'km' ? 'បង្កើតអត្ថបទ' : 'Create Content', prompt: language === 'km' ? 'ជួយបង្កើតអត្ថបទផ្សព្វផ្សាយ' : 'Help me create marketing content' },
-            { icon: ImagePlus, label: language === 'km' ? 'បង្កើតរូបភាព' : 'Make Visuals', prompt: language === 'km' ? 'ជួយបង្កើតរូបភាពផ្សព្វផ្សាយ' : 'Help me plan a marketing visual' },
-            { icon: CalendarClock, label: language === 'km' ? 'រៀបចំផែនការ' : 'Plan & Schedule', prompt: language === 'km' ? 'ជួយរៀបចំផែនការមាតិកា' : 'Help me plan and schedule content' },
-            { icon: TrendingUp, label: language === 'km' ? 'វិភាគលទ្ធផល' : 'Analyze & Grow', prompt: language === 'km' ? 'ជួយវិភាគលទ្ធផលទីផ្សារ' : 'Help me analyze marketing performance' },
-          ].map(({ icon: Icon, label, prompt }) => (
-            <button key={label} type="button" onClick={() => { setInput(prompt); document.getElementById('agent-prompt')?.focus(); }} className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#efcfb2] bg-white/90 px-4 py-2 text-sm font-bold text-[#44241a] shadow-[0_5px_14px_rgba(98,48,14,0.08)] transition hover:border-orange-400 hover:bg-white hover:shadow-md">
-              <Icon size={17} className="text-orange-600" />{label}
-            </button>
-          ))}
-        </div>
+        <p className="text-slate-500 dark:text-slate-400 text-lg max-w-4xl">{text.subtitle}</p>
       </header>
 
-      <div className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-2 xl:gap-5">
-      <section className={`agent-summary-card glass min-w-0 rounded-[1.5rem] p-4 sm:p-5 ${historyOpen ? 'xl:col-span-2' : ''}`}>
+      <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2 xl:gap-5">
+      <section className={`glass min-w-0 rounded-2xl p-4 sm:p-5 ${historyOpen ? 'xl:col-span-2' : ''}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setHistoryOpen((open) => !open)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left text-lg font-bold text-[#482117] dark:text-brand-300"
+            className="flex items-center gap-2 text-lg font-bold text-brand-700 dark:text-brand-300"
           >
             <History size={20} />
             <span>{text.historyTitle}</span>
@@ -1638,7 +1625,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                 {conversationHistory.length}
               </span>
             )}
-            <motion.span animate={{ rotate: historyOpen ? 180 : 0 }} className="ml-auto text-orange-500">
+            <motion.span animate={{ rotate: historyOpen ? 180 : 0 }} className="text-brand-400">
               <ChevronDown size={18} />
             </motion.span>
           </button>
@@ -1700,11 +1687,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
         )}
       </section>
 
-      <section ref={planSectionRef} className={`agent-summary-card glass min-w-0 rounded-[1.5rem] p-4 sm:p-5 ${planOpen ? 'xl:col-span-2' : ''}`}>
+      <section ref={planSectionRef} className={`glass min-w-0 rounded-2xl p-4 sm:p-5 ${planOpen ? 'xl:col-span-2' : ''}`}>
         <button
           type="button"
           onClick={() => setPlanOpen((open) => !open)}
-          className="flex w-full items-center gap-2 text-left text-lg font-bold text-[#482117] dark:text-brand-300"
+          className="flex items-center gap-2 text-lg font-bold text-brand-700 dark:text-brand-300"
         >
           <CalendarClock size={20} />
           <span>{language === 'km' ? 'Content Plan របស់អ្នក' : 'Your Content Plan'}</span>
@@ -1713,7 +1700,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
               {language === 'km' ? 'វីដេអូបរាជ័យ' : 'Video failed'}
             </span>
           )}
-          <motion.span animate={{ rotate: planOpen ? 180 : 0 }} className="ml-auto text-orange-500">
+          <motion.span animate={{ rotate: planOpen ? 180 : 0 }} className="text-brand-400">
             <ChevronDown size={18} />
           </motion.span>
         </button>
@@ -1772,19 +1759,12 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                 {planSavedCount !== null && !planError && (
                   <p className="flex items-center gap-2 text-sm font-bold text-emerald-600">
                     <Check size={16} />
-                    {language === 'km'
-                      ? `បានរក្សាទុក ${planSavedCount} ចំណុច (${planSavedTypes.images} រូបភាព, ${planSavedTypes.videos} វីដេអូ)។ មើលស្ថានភាពផែនការខាងក្រោម។`
-                      : `Saved ${planSavedCount} item(s): ${planSavedTypes.images} image(s), ${planSavedTypes.videos} video(s). Check Plan Status below.`}
+                    {language === 'km' ? `បានរក្សាទុក ${planSavedCount} ចំណុចជោគជ័យ!` : `Saved ${planSavedCount} item(s) successfully!`}
                   </p>
                 )}
 
                 {planItems.length > 0 && (
                   <div className="space-y-3">
-                    <p role="status" className="text-sm font-semibold text-brand-700 dark:text-brand-300">
-                      {language === 'km'
-                        ? `នេះជាសេចក្តីព្រាង។ បានជ្រើស ${planItems.filter((item) => item.selected && item.type === 'image').length} រូបភាព និង ${planItems.filter((item) => item.selected && item.type === 'video').length} វីដេអូ។ ចុច រក្សាទុកផែនការ ដើម្បីកំណត់ពេលបង្កើត និងស្នើអនុម័តតាម Telegram។`
-                        : `Draft only: ${planItems.filter((item) => item.selected && item.type === 'image').length} image(s) and ${planItems.filter((item) => item.selected && item.type === 'video').length} video(s) selected. Click Save Plan to schedule generation and Telegram approval.`}
-                    </p>
                     <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
                       {planItems.map((item, index) => (
                         <div
@@ -1802,15 +1782,9 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                             <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-brand-500">
                               <span>{item.date}</span>
                               {item.time && <span>{item.time}</span>}
-                              <select
-                                aria-label={language === 'km' ? `ប្រភេទមាតិកាសម្រាប់ ${item.topic}` : `Content type for ${item.topic}`}
-                                value={item.type}
-                                onChange={(event) => updatePlanType(index, event.target.value as PlanItem['type'])}
-                                className="rounded-full border border-brand-200 bg-white px-2 py-0.5 text-[10px] dark:border-slate-600 dark:bg-slate-700"
-                              >
-                                <option value="image">{language === 'km' ? 'រូបភាព' : 'Image'}</option>
-                                <option value="video">{language === 'km' ? 'វីដេអូ' : 'Video'}</option>
-                              </select>
+                              <span className="rounded-full bg-white px-2 py-0.5 text-[10px] dark:bg-slate-700">
+                                {item.type === 'video' ? (language === 'km' ? 'វីដេអូ' : 'Video') : (language === 'km' ? 'រូបភាព' : 'Image')}
+                              </span>
                             </div>
                             <p className="mt-1 truncate text-sm font-bold text-brand-700 dark:text-brand-300">{item.topic}</p>
                             <label className="mt-2 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
@@ -1852,6 +1826,9 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                                     ))}
                                   </select>
                                 )}
+                                <button type="button" onClick={() => createPlanVideoNow(item)} className="mt-2 rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white hover:bg-brand-700">
+                                  {language === 'km' ? 'បង្កើតវីដេអូនេះឥឡូវ' : 'Create this video now'}
+                                </button>
                               </div>
                             )}
                           </div>
@@ -1862,8 +1839,8 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                       <label className="flex cursor-pointer items-start gap-2 text-xs font-bold text-brand-600 dark:text-brand-300">
                         <input type="checkbox" checked={planTikTokConsent} onChange={(event) => setPlanTikTokConsent(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
                         <span>{language === 'km'
-                          ? 'ជម្រើស៖ ខ្ញុំយល់ព្រមឱ្យវីដេអូក្នុងផែនការនេះផុសទៅ TikTok (Public) បន្ទាប់ពីអនុម័ត ហើយបញ្ជាក់សិទ្ធិតន្ត្រី និងការផ្សព្វផ្សាយម៉ាក។ បើមិនជ្រើស TikTok នឹងត្រូវរំលង ហើយ Telegram នៅតែស្នើអនុម័ត។'
-                          : 'Optional: I agree to TikTok Direct Posts (Public) after approval, confirm music usage, and disclose promotion of my own brand. Without consent, TikTok is skipped and Telegram approval still works.'}</span>
+                          ? 'ខ្ញុំយល់ព្រមឱ្យវីដេអូក្នុងផែនការនេះផុសដោយស្វ័យប្រវត្តិទៅ TikTok (Public) ហើយបញ្ជាក់សិទ្ធិតន្ត្រី និងថាជាការផ្សព្វផ្សាយម៉ាករបស់ក្រុមហ៊ុនខ្ញុំ។'
+                          : 'I agree to automatic TikTok Direct Posts (Public) for this plan, confirm music usage, and disclose promotion of my own brand.'}</span>
                       </label>
                     )}
                     <p className="text-xs text-amber-700 dark:text-amber-300">{language === 'km' ? 'ពេលរក្សាទុកផែនការថ្មី ធាតុផែនការចាស់ទាំងអស់នឹងត្រូវលុប ហើយការងារចាស់ដែលនៅរង់ចាំនឹងឈប់។' : 'Saving a new plan deletes all previous plan items and stops pending old work.'}</p>
@@ -1884,13 +1861,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                     <p className="text-xs font-black uppercase tracking-widest text-brand-500">
                       {language === 'km' ? `ស្ថានភាពផែនការ (${savedPlanItems.length})` : `Plan Status (${savedPlanItems.length})`}
                     </p>
-                    {approvalBotLinked === false && savedPlanItems.some((item) => item.approvalRequired && !['FAILED'].includes(item.status)) && (
-                      <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-                        {language === 'km'
-                          ? `ការស្នើសុំអនុម័តកំពុងរង់ចាំ៖ គណនី ${user.email || 'Google'} មិនទាន់បានភ្ជាប់ទៅ Telegram bot ទេ។ ផ្ញើ /login ទៅ @dgacademy_official_bot ហើយចូលដោយគណនី Google នេះ។`
-                          : `Telegram approval is waiting: ${user.email || 'this website account'} is not linked to the bot. Send /login to @dgacademy_official_bot and sign in with this Google account. Due Yes/No requests will be sent after you connect.`}
-                      </p>
-                    )}
                     <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
                       {savedPlanItems.map((item) => {
                         const isLegacyAudioReview = item.status === 'FAILED'
@@ -1948,13 +1918,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                               )}
                               {Boolean(item.publishDestinationsQueued?.length) && <p className="mt-1 text-xs text-sky-700 dark:text-sky-300">{language === 'km' ? 'បានដាក់ជួរផុស៖ ' : 'Queued for publishing: '}{item.publishDestinationsQueued?.join(', ')}</p>}
                               {Boolean(item.publishDestinationsSkipped?.length) && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{language === 'km' ? 'មិនទាន់ដាក់ជួរ៖ ' : 'Not queued: '}{item.publishDestinationsSkipped?.join(', ')}</p>}
-                              {item.approvalQueueError && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{language === 'km' ? 'កំពុងព្យាយាមស្នើអនុម័តឡើងវិញ៖ ' : 'Retrying approval setup: '}{item.approvalQueueError}</p>}
-                              {Boolean(item.approvalReviewWarnings?.length) && (
-                                <div role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-                                  <strong>{language === 'km' ? 'វីដេអូនេះត្រូវការការពិនិត្យមុនអនុម័តតាម Telegram។' : 'Review this video before approving it in Telegram.'}</strong>
-                                  {item.approvalReviewWarnings?.map((warning, index) => <p key={`${index}-${warning}`} className="mt-1">{warning}</p>)}
-                                </div>
-                              )}
                               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                                 {language === 'km' ? 'សមាមាត្រ' : 'Aspect ratio'}: {item.aspectRatio || (item.type === 'video' ? '9:16' : '1:1')}
                                 {item.type === 'video' && ` · ${language === 'km' ? 'សំឡេង' : 'Voice'}: ${item.voiceGender || 'Female'}`}
@@ -1968,7 +1931,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                               {['FAILED', 'REVIEW', 'READY'].includes(item.status) && item.errorMessage && (
                                 <p className={`mt-1 break-words text-xs ${item.status === 'FAILED' ? 'text-rose-500' : 'text-amber-700 dark:text-amber-300'}`}>{item.errorMessage}</p>
                               )}
-                              {(['FAILED', 'REVIEW', 'READY'].includes(item.status) || Boolean(item.approvalReviewWarnings?.length)) && item.resultMediaUrl && (
+                              {['FAILED', 'REVIEW', 'READY'].includes(item.status) && item.resultMediaUrl && (
                                 <div className="mt-2 space-y-1">
                                   {item.type === 'video' ? (
                                     <video src={item.resultMediaUrl} controls className="w-full max-w-xs rounded-lg" />
@@ -2011,7 +1974,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                                       : 'The video was retained, but audio verification did not finish. Watch and listen before approving.'}
                                 </p>
                               )}
-                              {!item.approvalRequired && (item.status === 'REVIEW' || item.status === 'READY' || isLegacyAudioReview || isCorrectedTranscriptReview) && (
+                              {(item.status === 'REVIEW' || item.status === 'READY' || isLegacyAudioReview || isCorrectedTranscriptReview) && (
                                 <button type="button" onClick={() => handleReviewPlanItem(item.id, 'approve', item.resultMediaUrl)} className="mt-2 rounded-lg bg-brand-600 p-2 text-xs text-white">
                                   {item.status === 'READY'
                                     ? (language === 'km' ? 'បញ្ជូនវីដេអូទៅ Telegram' : 'Send video to Telegram')
@@ -2041,12 +2004,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       </section>
       </div>
 
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-12 xl:gap-5">
-        <section className="agent-panel xl:col-span-5 glass min-w-0 rounded-[2rem] p-4 space-y-5 self-start sm:p-7">
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-12 xl:gap-8">
+        <section className="xl:col-span-4 glass min-w-0 rounded-[2rem] p-4 space-y-5 self-start sm:p-7">
           <div className="space-y-2">
             <label className="text-[10px] font-bold text-brand-700 dark:text-brand-300 uppercase tracking-widest">{text.prompt}</label>
             <textarea
-              id="agent-prompt"
               disabled={liveVoiceEnabled}
               value={input}
               onChange={(event) => setInput(event.target.value)}
@@ -2057,7 +2019,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                 }
               }}
               placeholder={text.placeholder}
-              className="w-full min-h-44 p-5 rounded-2xl bg-[#fffaf3] border border-[#efcfb2] focus:ring-2 focus:ring-orange-400/40 focus:bg-white dark:bg-slate-900/80 dark:text-slate-50 dark:border-brand-400/40 dark:placeholder:text-slate-300 dark:focus:bg-slate-800 outline-none transition-all resize-y font-medium"
+              className="w-full min-h-60 p-5 rounded-2xl bg-brand-50 border border-brand-200 focus:ring-2 focus:ring-brand-500 focus:bg-white dark:bg-slate-900/80 dark:text-slate-50 dark:border-brand-400/40 dark:placeholder:text-slate-300 dark:focus:bg-slate-800 outline-none transition-all resize-y font-medium"
             />
             <p className="text-xs text-slate-400 dark:text-slate-400">{text.inputHint}</p>
 
@@ -2139,11 +2101,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             </div>
             {liveVoiceEnabled && (
               <p className="text-xs font-medium text-brand-600 dark:text-brand-300" role="status">
-                {voiceTransport === 'clear'
-                  ? (language === 'km'
-                    ? 'កំពុងប្រើសំឡេងស្រី Aoede បែបសន្ទនាធម្មជាតិ ចង្វាក់បាត់ដំបង។ ការឆ្លើយតបអាចចំណាយពេលបន្តិច។'
-                    : 'Using your selected natural Aoede voice with a Battambang-style cadence. Replies may take a little longer.')
-                  : voiceTransport === 'fallback'
+                {voiceTransport === 'fallback'
                   ? (language === 'km'
                     ? 'កំពុងប្រើសំឡេងបម្រុង ដែលឆ្លើយយឺតជាង Live។ បិទហើយបើកម្តងទៀតដើម្បីសាកភ្ជាប់ Live។'
                     : 'Using slower backup voice. Turn Live Voice off and on to retry the realtime connection.')
@@ -2237,7 +2195,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
 
         </section>
 
-        <section className="agent-panel xl:col-span-7 glass min-w-0 rounded-[2rem] p-4 min-h-[420px] flex flex-col sm:min-h-[560px] sm:p-7">
+        <section className="xl:col-span-8 glass min-w-0 rounded-[2rem] p-4 min-h-[420px] flex flex-col sm:min-h-[650px] sm:p-7">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
             <h3 className="text-xl font-bold text-brand-700 dark:text-brand-300 flex items-center gap-2">
               <span className="w-2 h-6 bg-brand-500 rounded-full" />
@@ -2306,8 +2264,8 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             ) : <>
             {!messages.length && !loading && (
               <div className="h-full min-h-[500px] flex flex-col items-center justify-center text-center">
-                <div className="mb-5 flex h-24 w-24 items-center justify-center rounded-full border border-orange-200 bg-gradient-to-br from-[#fff4db] to-[#ffd9a8] shadow-[0_0_0_10px_rgba(255,203,136,0.14),0_12px_28px_rgba(224,113,21,0.15)]">
-                  <Bot size={44} className="text-orange-600" />
+                <div className="w-20 h-20 bg-brand-50 rounded-3xl flex items-center justify-center border border-brand-100 shadow-inner mb-5">
+                  <Bot size={38} className="text-brand-400" />
                 </div>
                 <p className="text-lg font-bold text-brand-700 dark:text-brand-300">{text.emptyTitle}</p>
                 <p className="mt-2 max-w-md text-slate-500 dark:text-slate-400">{text.empty}</p>
@@ -2396,4 +2354,3 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
 };
 
 export default AIAgent;
-

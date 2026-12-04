@@ -34,6 +34,7 @@ const previewValue = (value, depth = 0) => {
 
 export const adminDataExplorer = async (req, res) => {
   try {
+    res.setHeader?.('Cache-Control', 'no-store');
     const authorization = String(req.headers?.authorization || '');
     const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     if (!token) return res.status(401).json({ error: 'Admin sign-in required.' });

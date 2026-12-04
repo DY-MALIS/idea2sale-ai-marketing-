@@ -22,6 +22,14 @@ for access details.
 - Gemini / OpenRouter for AI generation (copy, images, video, TTS)
 - TikTok Content Posting API for publishing
 
+## Plans and pricing
+
+The app now includes a Plans & Pricing screen, also available to signed-out visitors at `/pricing`, with proposed monthly USD packages, exact allowances, feature explanations, and a server-side usage-limit foundation. Online payment and automatic renewal are not connected, and usage enforcement is off by default. See [billing pricing and launch requirements](docs/billing-pricing.md) before enabling paid access. No customer is charged by this code.
+
+## AI Song
+
+The **AI Song** menu creates vocal songs or instrumentals with Google Lyria 3 Pro Preview through OpenRouter. Choose a style or describe the music, then provide lyrics or let AI write them. Set the server-only `OPEN_ROUTER_API_KEY` locally and in Vercel. Song creation requires sign-in and is limited to 3 starts per account per hour and 10 per day. Keep the browser tab open during generation. Khmer singing is experimental, so preview the result before publishing. The result panel plays the song and opens its MP3 file.
+
 ## Local Setup
 
 1. Install dependencies.
@@ -42,10 +50,6 @@ cp .env.example .env
 npm run dev
 ```
 
-### AI Song
-
-The separate **AI Song** menu creates vocal songs or instrumentals with Google Lyria 3 Pro Preview through OpenRouter. Users can choose a prepared music style or write a custom music prompt, then supply their own lyrics or let AI write them. Set `OPEN_ROUTER_API_KEY` as a server-only variable locally and in Vercel before using it; this is the same key used by the app's other OpenRouter features. The app requires sign-in and limits paid song starts to 3 per account per hour and 10 per day. Keep the browser tab open while a song is generated. Khmer singing is experimental; listen to the generated track before publishing. Songs can be played or opened as MP3 files from the result panel.
-
 ## Firebase Setup
 
 1. Create a Firebase project with Authentication and Firestore enabled.
@@ -64,6 +68,10 @@ The separate **AI Song** menu creates vocal songs or instrumentals with Google L
 
    This needs `FIREBASE_PROJECT_ID` and (for production) `FIREBASE_CLIENT_EMAIL`/`FIREBASE_PRIVATE_KEY` set in `.env`.
    Standard users can view leads and messages from their own activated Telegram bot without admin rights.
+   Signed-in accounts are mirrored to the `users` collection; admin accounts are kept in `admins`.
+   To populate existing accounts, run `npm run backfill-users` to inspect the counts, then
+   `npm run backfill-users -- --apply` to write the records. Security Center shows collection counts
+   and limited document previews to admins; credential collections are count-only.
 
 ## TikTok Setup
 

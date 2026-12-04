@@ -11,7 +11,6 @@ import { recordAuditEvent } from '../lib/auditClient';
 import { withUploadTimeout } from '../lib/withUploadTimeout';
 import { notifyBusinessProfileUpdated } from '../lib/businessBranding';
 import { channelUsernameFromProfile } from '../../shared/telegramDestination.js';
-import { knowledgeForSavedLinks } from '../../shared/businessKnowledgeSources.js';
 
 const DEMO_STORAGE_KEY = 'demo_business_profile';
 const LOGO_MAX_DIMENSION = 256;
@@ -433,10 +432,9 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
       const knowledgeBase = String(data.businessKnowledgeBase || '');
       const updatedAt = Date.now();
       setBusinessKnowledgeBase(knowledgeBase);
-      const readableSources = Array.isArray(data.sources) ? data.sources.filter((url: unknown) => typeof url === 'string' && links.includes(url)) : [];
-      setBusinessKnowledgeBaseSources(readableSources);
+      setBusinessKnowledgeBaseSources(links);
       setBusinessKnowledgeBaseUpdatedAt(updatedAt);
-      const persisted = { businessKnowledgeBase: knowledgeBase, businessKnowledgeBaseSources: readableSources, businessKnowledgeBaseUpdatedAt: updatedAt };
+      const persisted = { businessKnowledgeBase: knowledgeBase, businessKnowledgeBaseSources: links, businessKnowledgeBaseUpdatedAt: updatedAt };
       if (isDemoMode || !user) {
         localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ ...getLocalProfile(), ...persisted }));
       } else {
@@ -509,8 +507,6 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
     setSaving(true);
     setError(null);
     setSaved(false);
-    const savedLinks = [siteUrl, pageUrl, linkedInPageUrl].filter(Boolean);
-    const knowledgeState = knowledgeForSavedLinks(businessKnowledgeBase, businessKnowledgeBaseSources, savedLinks);
     const profile: BusinessProfileData = {
       businessName: editedBusinessName.trim(),
       businessDescription: businessDescription.trim().slice(0, 1000),
@@ -519,8 +515,9 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
       // prior automatic link refresh) so a normal Save Profile never wipes
       // them out -- the demo-mode branch below replaces the whole stored
       // object rather than merging it.
-      ...knowledgeState,
-      businessKnowledgeBaseUpdatedAt: knowledgeState.businessKnowledgeBase ? businessKnowledgeBaseUpdatedAt : 0,
+      businessKnowledgeBase,
+      businessKnowledgeBaseSources,
+      businessKnowledgeBaseUpdatedAt,
       logoDataUrl,
       directory: directory.map((entry) => ({ ...entry, name: entry.name.trim() })),
       productImages: productImages.map((image) => ({ ...image, label: image.label.trim().slice(0, 60) })),
@@ -588,9 +585,6 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
         });
       }
       setSavedTelegramBotToken(profile.telegramBotToken);
-      setBusinessKnowledgeBase(knowledgeState.businessKnowledgeBase);
-      setBusinessKnowledgeBaseSources(knowledgeState.businessKnowledgeBaseSources);
-      setBusinessKnowledgeBaseUpdatedAt(profile.businessKnowledgeBaseUpdatedAt || 0);
       setBusinessName(profile.businessName);
       setTelegramChannelUrl(channelUsername);
       if (user && !isDemoMode) setSavedBusinessName(profile.businessName);
@@ -600,7 +594,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
       // Fire-and-forget: Save Profile itself is already done, so a slow or
       // unreachable link reads this knowledge base in the background rather
       // than holding up the Save button or its confirmation.
-      void refreshBusinessKnowledgeIfNeeded(savedLinks);
+      void refreshBusinessKnowledgeIfNeeded([siteUrl, pageUrl, linkedInPageUrl].filter(Boolean));
     } catch (err: any) {
       console.error('Failed to save business profile:', err);
       setError(err.message || t('businessProfileSaveError'));

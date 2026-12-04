@@ -5,11 +5,13 @@ import { notifyAdmins } from '../_alert.js';
 import healthHandler from '../_health.js';
 import { syncUserDirectory } from '../_userDirectory.js';
 import { adminDataExplorer } from '../_adminDataExplorer.js';
+import billingStatusHandler from '../_billing.js';
 
 const OWNED_COLLECTIONS = ['scheduled_posts', 'campaigns', 'reply_rules', 'audience_activity', 'tiktok_posts'];
 const BACKUP_COLLECTIONS = [
   ...OWNED_COLLECTIONS,
-  'users', 'business_profiles', 'agent_conversations', 'telegram_leads', 'telegram_messages',
+  'users', 'subscriptions', 'billing_usage', 'billing_reservations',
+  'business_profiles', 'agent_conversations', 'telegram_leads', 'telegram_messages',
   'telegram_channel_engagement', 'settings', 'audit_logs',
 ];
 const CLIENT_AUDIT_ACTIONS = new Set([
@@ -185,6 +187,7 @@ const getAdminUsers = async (req, res) => {
 
 export default async function handler(req, res) {
   if (req.query?.action === 'health') return healthHandler(req, res);
+  if (req.query?.action === 'billing-status') return billingStatusHandler(req, res);
 
   if (req.query?.action === 'sync-user') {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });

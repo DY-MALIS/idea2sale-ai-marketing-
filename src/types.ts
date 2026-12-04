@@ -32,6 +32,7 @@ export type TabType =
   | 'saved-leads'
   | 'automation'
   | 'security-center'
+  | 'billing'
   | 'facebook-scanner';
 
 export interface TargetPersona {

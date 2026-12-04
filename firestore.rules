@@ -43,6 +43,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Billing records and counters are written only by trusted server code.
+    match /subscriptions/{uid} {
+      allow read, write: if false;
+    }
+    match /billing_usage/{usageId} {
+      allow read, write: if false;
+    }
+    match /billing_reservations/{reservationId} {
+      allow read, write: if false;
+    }
+
     match /audit_logs/{logId} {
       // Written only by the server (Admin SDK bypasses these rules). Readable by admins only.
       allow read: if isAdmin();
