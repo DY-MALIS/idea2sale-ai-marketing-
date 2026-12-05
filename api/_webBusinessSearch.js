@@ -24,6 +24,15 @@ const MAX_REDIRECTS = 5;
 
 const samePublicIdentity = (left, right) => {
   const normalized = (value) => String(value || '').trim().replace(/\/$/, '').toLowerCase();
+  const phoneKey = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    // Cambodian listings commonly show the same number as +855 (0) 78...
+    // and +855 78...; the optional trunk zero is formatting, not a conflict.
+    if (/^8550[1-9]/u.test(digits)) return `855${digits.slice(4)}`;
+    if (/^0[1-9]/u.test(digits)) return `855${digits.slice(1)}`;
+    return digits;
+  };
+  const contactKey = (field, value) => field === 'phone' ? phoneKey(value) : normalized(value);
   const nameKey = (value) => normalized(value).replace(/[^\p{L}\p{N}]+/gu, '');
   const linkedInKey = (value) => {
     try { return validLinkedInUrl(value) ? new URL(value).pathname.replace(/\/$/, '').toLowerCase() : ''; }
@@ -41,7 +50,8 @@ const samePublicIdentity = (left, right) => {
   // A shared directory result is not a company identifier. Conflicting public
   // contact details must remain on separate rows even when names are equal.
   if (['phone', 'email', 'address', 'telegram'].some((field) => (
-    normalized(left[field]) && normalized(right[field]) && normalized(left[field]) !== normalized(right[field])
+    contactKey(field, left[field]) && contactKey(field, right[field])
+      && contactKey(field, left[field]) !== contactKey(field, right[field])
   ))) return false;
   if (leftPage && leftPage === rightPage) return true;
   const leftLinkedIn = linkedInKey(left.linkedinUrl || left.sourceUrl);
@@ -52,11 +62,11 @@ const samePublicIdentity = (left, right) => {
   if (normalized(left.website) && normalized(left.website) === normalized(right.website)) return true;
   if (!normalized(left.sourceUrl) || normalized(left.sourceUrl) !== normalized(right.sourceUrl)) return false;
   const contactFields = ['phone', 'email', 'address', 'telegram'];
-  if (contactFields.some((field) => normalized(left[field]) && normalized(left[field]) === normalized(right[field]))) return true;
+  if (contactFields.some((field) => contactKey(field, left[field]) && contactKey(field, left[field]) === contactKey(field, right[field]))) return true;
   // Identical sightings across search passes should only create one card,
   // even when the source is a directory and no contact field was available.
   if (['businessType', 'serviceOrJobType', ...contactFields, 'website', 'facebookPageUrl', 'linkedinUrl']
-    .every((field) => normalized(left[field]) === normalized(right[field]))) return true;
+    .every((field) => contactKey(field, left[field]) === contactKey(field, right[field]))) return true;
   try {
     const source = new URL(left.sourceUrl);
     if (socialPlatformFromUrl(source.href) !== 'Web') return false;

@@ -159,6 +159,19 @@ it('deduplicates a business found by several passes and merges its public contac
   expect(businesses[0]).toMatchObject({ phone: '012 345 678', email: 'hello@same-cafe.example' });
 });
 
+it('deduplicates the same Cambodian phone written with an optional trunk zero', async () => {
+  mocks.webSearch.mockResolvedValue({ content: JSON.stringify({ businesses: [
+    { name: 'Enso Café', phone: '+855 (0) 78 626 240', website: 'https://enso-cafe.example.com/', sourceUrl: 'https://enso-cafe.example.com/' },
+    { name: 'Enso Café', phone: '+855 78 626 240', website: 'https://enso-cafe.example.com/', sourceUrl: 'https://enso-cafe.example.com/' },
+  ] }) });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })));
+
+  const businesses = await searchBusinessesOnWeb({ searchTerms: 'cafes' });
+
+  expect(businesses).toHaveLength(1);
+  expect(businesses[0].businessName).toBe('Enso Café');
+});
+
 it('keeps same-name businesses at different public sources separate', async () => {
   mocks.webSearch.mockResolvedValue({ content: JSON.stringify({ businesses: [
     { name: 'Kafe', phone: '012 111 111', sourceUrl: 'https://kafe-one.example.com' },
