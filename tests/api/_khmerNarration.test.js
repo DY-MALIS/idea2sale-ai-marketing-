@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ edge: vi.fn(), gemini: vi.fn(), kiri: vi.fn(), kiriConfigured: vi.fn(), transcribe: vi.fn(), translate: vi.fn(), text: vi.fn() }));
+const mocks = vi.hoisted(() => ({ edge: vi.fn(), gemini: vi.fn(), designed: vi.fn(), designedConfigured: vi.fn(), kiri: vi.fn(), kiriConfigured: vi.fn(), transcribe: vi.fn(), translate: vi.fn(), text: vi.fn() }));
 vi.mock('../../api/_edgeSpeech.js', () => ({ synthesizeKhmerSpeechViaEdge: mocks.edge }));
 vi.mock('../../api/_geminiSpeech.js', () => ({ generateGeminiSpeech: mocks.gemini }));
+vi.mock('../../api/_designedKhmerSpeech.js', () => ({ generateDesignedKhmerSpeech: mocks.designed, isDesignedKhmerSpeechConfigured: mocks.designedConfigured }));
 vi.mock('../../api/_kiriSpeech.js', () => ({ generateKiriSpeech: mocks.kiri, isKiriConfigured: mocks.kiriConfigured }));
 vi.mock('../../api/_openrouter.js', () => ({
   generateTranslateSpeech: mocks.translate,
@@ -13,6 +14,24 @@ import { createKhmerNarration, expandGeneratedKhmerNarration, generateKhmerConve
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 describe('Khmer narration', () => {
   beforeEach(() => { vi.stubEnv('KHMER_TTS_PROVIDER', 'gemini'); });
+  it.each([['Female', 'Female'], ['Male', 'Male']])('uses the designed %s voice for authored speech', async (voice, expected) => {
+    mocks.designedConfigured.mockReturnValue(true);
+    mocks.designed.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini-designed', duration: 2 });
+    mocks.transcribe.mockResolvedValue('សួស្តី');
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice, requireVerifiedLanguage: true });
+    expect(result.provider).toBe('gemini-designed');
+    expect(mocks.designed).toHaveBeenCalledWith(expect.objectContaining({ voice: expected }));
+    expect(mocks.gemini).not.toHaveBeenCalled();
+  });
+  it('retains the prebuilt voice if the designed voice fails', async () => {
+    mocks.designedConfigured.mockReturnValue(true);
+    mocks.designed.mockRejectedValue(new Error('provider unavailable'));
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.transcribe.mockResolvedValue('សួស្តី');
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice: 'Male', requireVerifiedLanguage: true });
+    expect(result.provider).toBe('gemini');
+    expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Achird' }));
+  });
   it('uses Kiri for a verified Khmer video narration when the key is configured', async () => {
     vi.stubEnv('KHMER_TTS_PROVIDER', 'kiri');
     mocks.kiriConfigured.mockReturnValue(true);

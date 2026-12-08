@@ -1,6 +1,7 @@
 import { generateOpenRouterText, generateTranslateSpeech, normalizeForKhmerSpeech, transcribeAudioWithOpenRouter } from './_openrouter.js';
 import { synthesizeKhmerSpeechViaEdge } from './_edgeSpeech.js';
 import { generateGeminiSpeech } from './_geminiSpeech.js';
+import { generateDesignedKhmerSpeech, isDesignedKhmerSpeechConfigured } from './_designedKhmerSpeech.js';
 import { generateKiriSpeech, isKiriConfigured } from './_kiriSpeech.js';
 import { parseBuffer } from 'music-metadata';
 import { compareKhmerTranscript, isKhmerOnlyNarration, KHMER_SCRIPT_ONLY_INSTRUCTION, KHMER_VIDEO_COPY_DIRECTION } from '../shared/videoSpeech.js';
@@ -111,8 +112,22 @@ const generateVerifiedTranslateTake = async (spokenInput) => {
 // or change words, which is worse than falling through to another provider.
 // Never throws. Returns a verified take, an inconclusive take for review,
 // or null when the spoken words demonstrably differ from the script.
-const generateVerifiedGeminiTake = async ({ spokenInput, voice, performanceStyle, context, voiceOverride, targetSeconds, deliveryStyle, requireVerifiedLanguage = false }) => {
+const generateVerifiedGeminiTake = async ({ spokenInput, voice, performanceStyle, context, voiceOverride, targetSeconds, deliveryStyle, requireVerifiedLanguage = false, useDesignedVoice = true }) => {
   let generated;
+  // Use the two Cambodian voice designs for authored Voice and Video. The
+  // prebuilt Gemini voices remain the backup if this provider is unavailable.
+  if (useDesignedVoice && isDesignedKhmerSpeechConfigured()) {
+    try {
+      generated = await generateDesignedKhmerSpeech({ input: spokenInput, voice, performanceStyle });
+      if (!requireVerifiedLanguage && !(Number.isFinite(targetSeconds) && targetSeconds >= 4 && targetSeconds <= 8)) return generated;
+      const verification = await matchesKhmerScript(generated, spokenInput, requireVerifiedLanguage ? 0.75 : 0.9, requireVerifiedLanguage);
+      if (verification === 'match') return generated;
+      if (verification === 'unavailable') return { ...generated, verificationInconclusive: true };
+      console.warn('Designed Khmer voice did not match the script; trying the prebuilt voice.');
+    } catch (error) {
+      console.warn('Designed Khmer voice unavailable; trying the prebuilt voice:', error?.message || error);
+    }
+  }
   try {
     generated = await generateGeminiSpeech({ input: spokenInput, voice, performanceStyle, context, voiceOverride, deliveryStyle });
   } catch (error) {
@@ -226,7 +241,7 @@ export async function generateKhmerSpeech({
     // null result (outright failure or a mismatched take) falls through to
     // Edge for video narration. Standalone Voice keeps its natural voice when
     // STT is inconclusive and never silently switches to Edge.
-    const generated = await generateVerifiedGeminiTake({ spokenInput, voice, performanceStyle: clearKhmerStyle, context, voiceOverride, targetSeconds, deliveryStyle, requireVerifiedLanguage });
+    const generated = await generateVerifiedGeminiTake({ spokenInput, voice, performanceStyle: clearKhmerStyle, context, voiceOverride, targetSeconds, deliveryStyle, requireVerifiedLanguage, useDesignedVoice: !preferNaturalVoice });
     if (generated && !generated.verificationInconclusive) return { ...generated, spokenText: spokenInput, ...(kiriFallbackReason ? { fallbackReason: kiriFallbackReason } : {}) };
     if (generated?.verificationInconclusive) unverifiedGemini = generated;
     if (requireVerifiedLanguage) {
@@ -297,7 +312,7 @@ export async function generateKhmerSpeech({
         fallbackReason: 'The Khmer voice could not be verified and the backup voice was unavailable; review the spoken language before publishing.',
       };
     }
-    const generated = await generateVerifiedGeminiTake({ spokenInput, voice, performanceStyle: clearKhmerStyle, context, voiceOverride, targetSeconds, requireVerifiedLanguage });
+    const generated = await generateVerifiedGeminiTake({ spokenInput, voice, performanceStyle: clearKhmerStyle, context, voiceOverride, targetSeconds, requireVerifiedLanguage, useDesignedVoice: !preferNaturalVoice });
     if (!generated || (requireVerifiedLanguage && generated.verificationInconclusive)) {
       if (Number.isFinite(targetSeconds) && targetSeconds >= 4 && targetSeconds <= 8) {
         const lastResort = await generateVerifiedTranslateTake(spokenInput);

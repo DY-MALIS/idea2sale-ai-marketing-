@@ -404,12 +404,12 @@ export const config = {
 // entirely and always spoke as the same fixed voice regardless of which persona
 // (male or female) the user picked.
 const GEMINI_VOICE_BY_OPENAI_VOICE = {
-  nova: 'Kore', // Sreymom (female persona)
-  onyx: 'Puck', // Piseth (male persona)
-  alloy: 'Kore',
-  echo: 'Puck',
-  fable: 'Kore',
-  shimmer: 'Kore',
+  nova: 'Aoede', // Sreymom (female persona)
+  onyx: 'Charon', // Piseth (male persona)
+  alloy: 'Aoede',
+  echo: 'Charon',
+  fable: 'Aoede',
+  shimmer: 'Aoede',
 };
 
 const MAX_AGENT_IMAGES = 4;
@@ -3323,16 +3323,13 @@ Return ONLY a single valid JSON object with this exact structure:
       // Falls back to the previously-default gpt-audio-mini path, then (Khmer only)
       // to the Google Translate voice, if each preceding tier fails.
       try {
-        const geminiModel = process.env.OPEN_ROUTER_TTS_GEMINI_MODEL || 'google/gemini-3.8-flash-tts';
         // The AI Agent's conversation TTS always uses the Aoede/Achird pair
         // (picked by ear against the alternatives), regardless of the persona
         // voice name -- other callers keep the existing Kore/Puck mapping.
         const geminiVoice = req.body?.conversation
           ? (isMaleVoice ? 'Achird' : 'Aoede')
           : (GEMINI_VOICE_BY_OPENAI_VOICE[voice] || process.env.OPEN_ROUTER_TTS_GEMINI_VOICE || 'Kore');
-        const audio = deliveryStyle === 'news'
-          ? await generateGeminiSpeech({ input, voice, voiceOverride: geminiVoice, performanceStyle, deliveryStyle })
-          : await synthesizeSpeechViaOpenRouter({ input, model: geminiModel, voice: geminiVoice, format: 'pcm' });
+        const audio = await generateGeminiSpeech({ input, voice, voiceOverride: geminiVoice, performanceStyle, deliveryStyle });
         return res.status(200).json(audio);
       } catch (geminiError) {
         console.error('Gemini TTS failed, falling back to gpt-audio-mini:', geminiError?.message);
