@@ -22,9 +22,14 @@ export async function generateDesignedKhmerSpeech({ input, voice = 'Female', per
   // Speech metadata has a short style budget. Put the selected creative style
   // before the default direction so a customer's requested delivery survives.
   const selectedStyle = String(performanceStyle || '').replace(/\s+/g, ' ').trim().slice(0, 82);
-  const baseStyle = deliveryStyle === 'news'
-    ? 'Clear Cambodian Khmer news delivery; composed, flowing, natural emphasis.'
-    : 'Clear Cambodian Khmer; lively human rhythm, brisk pace, brief clause pauses.';
+  const isKhmer = /[\u1780-\u17ff]/u.test(text);
+  const baseStyle = isKhmer
+    ? deliveryStyle === 'news'
+      ? 'Clear Cambodian Khmer news delivery; composed, flowing, natural emphasis.'
+      : 'Clear Cambodian Khmer; lively human rhythm, brisk pace, brief clause pauses.'
+    : deliveryStyle === 'news'
+      ? 'Clear natural English news delivery; composed, flowing, natural emphasis.'
+      : 'Clear natural English; lively human rhythm, brisk pace, brief clause pauses.';
   const style = [selectedStyle, baseStyle].filter(Boolean).join(' ').slice(0, 160);
   const part = { type: 'text', text, ...(style ? { annotations: [{ type: 'speech_metadata', style }] } : {}) };
   const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {

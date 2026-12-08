@@ -1,4 +1,5 @@
 import { generateKhmerSpeech } from './_khmerNarration.js';
+import { isDesignedKhmerSpeechConfigured } from './_designedKhmerSpeech.js';
 import { uploadMediaDataUrl } from './_imagekitUpload.js';
 import { synthesizeKhmerSpeechViaEdge } from './_edgeSpeech.js';
 import { normalizeForKhmerSpeech } from './_openrouter.js';
@@ -123,6 +124,36 @@ export const generateLongKhmerSpeech = async (options) => {
   if (parts.length < 2) throw new Error('Long Khmer speech needs at least two segments.');
   if (parts.length > MAX_STORY_SEGMENTS) throw new Error('This story is too long for one voice request. Please split it into two parts.');
   const spokenText = normalizeForKhmerSpeech(options.input);
+  if (isDesignedKhmerSpeechConfigured()) {
+    try {
+      const takes = new Array(parts.length);
+      let nextIndex = 0;
+      const workers = await Promise.allSettled(Array.from({ length: Math.min(3, parts.length) }, async () => {
+        while (nextIndex < parts.length) {
+          const index = nextIndex++;
+          const take = await generateKhmerSpeech({ ...options, input: parts[index], requireVerifiedLanguage: true });
+          if (take.provider !== 'gemini-designed') {
+            throw new Error(`The selected voice was unavailable in part ${index + 1}.`);
+          }
+          takes[index] = take;
+        }
+      }));
+      const failedWorker = workers.find((worker) => worker.status === 'rejected');
+      if (failedWorker) throw failedWorker.reason;
+      if (takes.some((take) => take.voice !== takes[0].voice)) {
+        throw new Error('The selected voice changed between story segments.');
+      }
+      const joined = joinKhmerWavTakes(takes);
+      const stored = await uploadMediaDataUrl({ mediaDataUrl: joined.audioUrl, mediaType: 'audio', folder: '/generated-voice', fileName: `khmer-story-${Date.now()}.wav` });
+      return { audioUrl: stored.mediaUrl, duration: joined.duration,
+        spokenText: takes.map((take) => take.spokenText).join(' '), provider: 'gemini-designed', format: 'wav',
+        ...(takes.some((take) => take.verificationInconclusive)
+          ? { fallbackReason: 'Speech recognition could not verify every story segment. Listen before publishing.' }
+          : {}) };
+    } catch (error) {
+      console.warn('Selected long-story voice failed; using one consistent Khmer backup voice:', error?.message || error);
+    }
+  }
   try {
     // A Khmer-only neural voice reads a long script without Gemini's tendency
     // to invent dialogue. The STT verifier currently times out even on short
@@ -135,7 +166,7 @@ export const generateLongKhmerSpeech = async (options) => {
       ? edge.audioUrl
       : (await uploadMediaDataUrl({ mediaDataUrl: edge.audioUrl, mediaType: 'audio', folder: '/generated-voice', fileName: `khmer-story-${Date.now()}.mp3` })).mediaUrl;
     return { audioUrl, duration: edge.duration, spokenText, provider: 'edge', format: 'mp3',
-      fallbackReason: 'Long Khmer stories use a Khmer-only voice for more faithful reading. Listen before publishing.' };
+      fallbackReason: 'The selected voice was unavailable; a consistent Khmer backup voice read the whole story. Listen before publishing.' };
   } catch (error) {
     console.warn('Khmer-only long-story voice failed; trying verified natural segments:', error?.message || error);
   }
@@ -149,6 +180,9 @@ export const generateLongKhmerSpeech = async (options) => {
       takes[index] = take;
     }
   }));
+  if (takes.some((take) => take.provider !== takes[0].provider || take.voice !== takes[0].voice)) {
+    throw new Error('The story voice changed between segments. Please retry so every part uses one speaker.');
+  }
   const joined = joinKhmerWavTakes(takes);
   const stored = await uploadMediaDataUrl({ mediaDataUrl: joined.audioUrl, mediaType: 'audio', folder: '/generated-voice', fileName: `khmer-story-${Date.now()}.wav` });
   return { audioUrl: stored.mediaUrl, duration: joined.duration, spokenText: takes.map((take) => take.spokenText).join(' '), provider: 'gemini', format: 'wav' };
