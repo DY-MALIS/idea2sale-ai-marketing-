@@ -2473,7 +2473,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
             </div>
             {activeTool === 'video' ? (
               <div className="space-y-6">
-                <PromptBuilder mode="video" language={language} onPromptChange={(prompt) => setVideoPrompt(prompt)}
+                <PromptBuilder mode="video" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt) => setVideoPrompt(prompt)}
                   onGenerate={(prompt) => void handleGenerateVideo(prompt)} busy={loading || audioLoading} />
                 <div className="space-y-3">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-brand-400">{language === 'km' ? 'ជ្រើសស្ទីលវីដេអូ' : 'Choose video style'}</p>

@@ -512,6 +512,11 @@ const businessContextFromBody = (body = {}) => {
   return { businessName, businessDescription, businessCategory, targetLocation, targetAudience, keyOffer, brandVoice, businessGoal, preferredCallToAction, businessKnowledgeBase, businessDocumentKnowledge, logoDataUrl, directory, tiktokHandle, facebookPageUrl, websiteUrl, linkedinUrl, telegramChannelUrl };
 };
 
+export const resolveVisualPromptSubject = (subject, businessContext = {}) =>
+  String(subject || '').trim()
+  || String(businessContext.keyOffer || businessContext.businessDescription || businessContext.businessCategory || '').trim()
+  || 'Choose an appealing scene for a Cambodian small business';
+
 // The three saved links belong to the authenticated Firebase profile. Browser
 // state can lag after a Google-account switch, so never use its copy to choose
 // which company's pages the Agent reads.
@@ -3071,11 +3076,11 @@ Return ONLY a single valid JSON object with this exact structure:
       const colors = String(req.body?.colors || '').trim().slice(0, 100);
       const inspiration = String(req.body?.inspiration || '').trim().slice(0, 400);
       const outputLanguage = mode !== 'video' && req.body?.language === 'km' ? 'Khmer' : 'English';
-      const businessContext = businessContextFromBody(req.body);
+      const businessContext = await withSavedBusinessLinks(req, businessContextFromBody(req.body));
       const text = await generateOpenRouterText({
         model: resolveOpenRouterTextModel(process.env.OPEN_ROUTER_LIVE_VOICE_MODEL || 'google/gemini-3.8-flash'),
         system: `You write ready-to-use prompts for professional marketing visuals. ${CAMBODIA_MARKET_CONTEXT}${businessContentInstruction(businessContext)}`,
-        prompt: `Create one detailed prompt for ${mode === 'video' ? 'an 8-second advertising video' : mode === 'poster' ? 'a marketing poster background photo' : 'an advertising image'}. Product or idea: ${subject || 'Choose an appealing scene for a Cambodian small business'}. Extra details: ${details || 'none'}. Visual style: ${look}. Style inspiration: ${inspiration || 'none'}. If inspiration is provided, borrow its composition, palette, light and mood without copying its brand, logo, wording or exact artwork; a URL alone is not visual evidence. Mood: ${mood}. Lighting: ${lighting}. Camera: ${camera}. Colors: ${colors}. Choose a compelling setting and action. Preserve every user-specified subject, product and constraint. Describe realistic people and materials when appropriate. Do not request generated text or logos in the image. ${mode === 'video' ? 'Plan meaningful movement from the first half-second through the end: an expressive reaction and two or three distinct purposeful gestures or task steps at normal speed. Match facial emotion and actions to the intended narration meaning, but put no spoken dialogue in the visual prompt. Avoid static posing, slow motion and filler movement.' : 'Describe one clear frame with a strong focal subject and polished visual hierarchy.'} Write 2-3 concise paragraphs entirely in ${outputLanguage}. Output only the prompt.`,
+        prompt: `Create one detailed prompt for ${mode === 'video' ? 'an 8-second advertising video' : mode === 'poster' ? 'a marketing poster background photo' : 'an advertising image'}. Product or idea: ${resolveVisualPromptSubject(subject, businessContext)}. Extra details: ${details || 'none'}. Visual style: ${look}. Style inspiration: ${inspiration || 'none'}. If inspiration is provided, borrow its composition, palette, light and mood without copying its brand, logo, wording or exact artwork; a URL alone is not visual evidence. Mood: ${mood}. Lighting: ${lighting}. Camera: ${camera}. Colors: ${colors}. Choose a compelling setting and action specific to this business. Preserve every user-specified subject, product and constraint; when the user gives a subject, it takes priority over profile defaults. Describe realistic people and materials when appropriate. Do not request generated text or logos in the image. ${mode === 'video' ? 'Plan meaningful movement from the first half-second through the end: an expressive reaction and two or three distinct purposeful gestures or task steps at normal speed. Match facial emotion and actions to the intended narration meaning, but put no spoken dialogue in the visual prompt. Avoid static posing, slow motion and filler movement.' : 'Describe one clear frame with a strong focal subject and polished visual hierarchy.'} Write 2-3 concise paragraphs entirely in ${outputLanguage}. Output only the prompt.`,
         temperature: 0.7,
         maxTokens: 700,
       });
