@@ -1,6 +1,12 @@
 ﻿import React, { useState } from 'react';
 import { Check, ChevronDown, Copy, Loader2, Sparkles, Zap } from 'lucide-react';
 import { cn } from '../lib/utils';
+import type { User } from 'firebase/auth';
+
+const loadBusinessBranding = async (user: User | null, isDemoMode: boolean) => {
+  const { getLatestBusinessBranding } = await import('../lib/businessBranding');
+  return getLatestBusinessBranding(user, isDemoMode);
+};
 
 // PromptGen-style builder for people who don't know how to write prompts:
 // tap choices (category, look, mood, lighting, camera, colors), optionally type
@@ -306,6 +312,8 @@ const CategoryTiles: React.FC<{ value: string; onChange: (id: string) => void; k
 interface PromptBuilderProps {
   mode: PromptBuilderMode;
   language: string;
+  user?: User | null;
+  isDemoMode?: boolean;
   onPromptChange: (prompt: string, look: string) => void;
   /** Create the prompt and immediately start generation with it. */
   onGenerate?: (prompt: string, look: string) => void;
@@ -317,7 +325,7 @@ interface PromptBuilderProps {
   compact?: boolean;
 }
 
-const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptChange, onGenerate, look, onLookChange, busy, compact }) => {
+const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, user = null, isDemoMode = false, onPromptChange, onGenerate, look, onLookChange, busy, compact }) => {
   const km = language === 'km';
   const [promptLang, setPromptLang] = useState<PromptLang>(km ? 'km' : 'en');
   const [selection, setSelection] = useState<Selection>({
@@ -370,8 +378,10 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
   const isVideo = mode === 'video';
   const [khmerMeaning, setKhmerMeaning] = useState('');
 
-  const build = (lang: PromptLang = promptLang) => {
-    const finalSelection = { ...selection, look: currentLook };
+  const build = async (lang: PromptLang = promptLang) => {
+    const profile = selection.subject.trim() ? null : await loadBusinessBranding(user, isDemoMode);
+    const profileSubject = profile?.keyOffer || profile?.businessDescription || profile?.businessCategory || '';
+    const finalSelection = { ...selection, subject: selection.subject.trim() || profileSubject.slice(0, 240), look: currentLook };
     const prompt = composePrompt(finalSelection, mode, isVideo ? 'en' : lang);
     setKhmerMeaning(isVideo ? composePrompt(finalSelection, mode, 'km') : '');
     setLastPrompt(prompt);
@@ -389,12 +399,17 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
     setAiBusy(true);
     setAiError('');
     try {
+      const [profile, idToken] = await Promise.all([
+        loadBusinessBranding(user, isDemoMode),
+        user?.getIdToken() || Promise.resolve(''),
+      ]);
       const response = await fetch('/api/ai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
         body: JSON.stringify({
           action: 'promptWrite',
           mode,
+          businessContext: isDemoMode ? profile : undefined,
           subject: selection.subject,
           details: selection.details,
           inspiration: selection.inspiration,
@@ -429,7 +444,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
     // Re-write an already-created local prompt in the newly chosen language.
     // (AI mode applies the language to the next "Create prompt" instead of
     // silently making another AI call.)
-    if (lastPrompt && !aiMode) build(lang);
+    if (lastPrompt && !aiMode) void build(lang);
   };
 
   const copy = async () => {

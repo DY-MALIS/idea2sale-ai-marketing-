@@ -22,8 +22,18 @@ import {
   resolveCompetitorResearchTarget,
   resolveFacebookScanMode,
   resolveVideoAspectRatio,
+  resolveVisualPromptSubject,
   shouldReuseOwnBusinessCompetitors,
 } from '../../api/ai.js';
+
+describe('visual prompt subject', () => {
+  it('uses the signed-in business offer for a simple request while preserving an explicit subject', () => {
+    const profile = { keyOffer: 'fresh mango smoothies', businessCategory: 'cafe' };
+    expect(resolveVisualPromptSubject('', profile)).toBe('fresh mango smoothies');
+    expect(resolveVisualPromptSubject('chocolate cake', profile)).toBe('chocolate cake');
+    expect(resolveVisualPromptSubject('', { businessCategory: 'cafe' })).toBe('cafe');
+  });
+});
 
 describe('resolveAgentReplyLanguage', () => {
   it('follows the latest spoken words, including mixed Khmer and English', () => {

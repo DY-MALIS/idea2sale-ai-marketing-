@@ -1213,7 +1213,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">{language === 'km' ? 'AI នឹងសរសេរចំណងជើង និងសារពេញលេញ។ ពិនិត្យ និងកែអត្ថបទខាងក្រោម មុនបង្កើត Poster។' : 'AI writes the headline and complete message. Review and edit them below before creating the poster.'}</p>
                 </div>
-                <PromptBuilder compact mode="poster" language={language} onPromptChange={(prompt, look) => { setPosterPrompt(prompt); setPosterPromptLook(imageLookForStyle(look)); setPosterPromptFromBuilder(true); }}
+                <PromptBuilder compact mode="poster" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setPosterPrompt(prompt); setPosterPromptLook(imageLookForStyle(look)); setPosterPromptFromBuilder(true); }}
                   onGenerate={(prompt, look) => void handleGeneratePoster({ prompt, look: imageLookForStyle(look) })} busy={loading || isReadingPosterPhoto} />
                 <div className="space-y-2">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-brand-400">{language === 'km' ? 'ប្លង់ Poster' : 'Poster layout'}</p>
@@ -1297,7 +1297,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
               </div>
             ) : (
               <div className="space-y-5">
-                <PromptBuilder mode="image" language={language} onPromptChange={(prompt, look) => { setVisualPrompt(prompt); setVisualPromptLook(imageLookForStyle(look)); setVisualPromptFromBuilder(true); }}
+                <PromptBuilder mode="image" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setVisualPrompt(prompt); setVisualPromptLook(imageLookForStyle(look)); setVisualPromptFromBuilder(true); }}
                   onGenerate={(prompt, look) => void handleGenerateImage(prompt, undefined, imageLookForStyle(look))} busy={loading} />
                 <div className="space-y-2">
                   <label htmlFor="visual-style" className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('style')}</label>
