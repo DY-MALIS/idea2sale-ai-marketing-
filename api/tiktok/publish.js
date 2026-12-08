@@ -12,6 +12,7 @@ import { getFacebookPages, publishFacebookReel, publishFacebookPhoto, getFaceboo
 import { notifyAdmins } from '../_alert.js';
 import { getUntransformedImageKitVideoUrl } from '../../shared/imageKitUrl.js';
 import { downloadTrustedVideo, isTrustedVideoUrl } from '../_videoDownload.js';
+import { prepareTikTokVideo } from '../_tiktokVideo.js';
 
 const cancelReplacedPlanPost = async (db, ref, post) => {
   if (await isSourcePlanActive(db, post)) return false;
@@ -214,14 +215,15 @@ export async function publishVideoToTikTok(token, { videoUrl, title: rawTitle, m
   const postInfo = directPost
     ? directPostInfo(await queryTikTokCreatorInfo(token), { ...directPostOptions, title })
     : null;
-  const video = publicUrlRequest(videoUrl) ? await videoFromUrl(videoUrl) : videoFromDataUrl(videoUrl);
+  const sourceVideo = publicUrlRequest(videoUrl) ? await videoFromUrl(videoUrl) : videoFromDataUrl(videoUrl);
 
-  if (!video) {
+  if (!sourceVideo) {
     const error = new Error('Generated video is missing or is not a valid MP4/MOV/WebM data URL.');
     error.status = 400;
     error.code = 'invalid_video';
     throw error;
   }
+  const video = await prepareTikTokVideo(sourceVideo);
 
   const fileSourceInfo = {
     source: 'FILE_UPLOAD',
