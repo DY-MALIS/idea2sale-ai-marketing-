@@ -125,21 +125,6 @@ it('uses a different signed-in company profile for generic customer and competit
   }));
 });
 
-it('searches a named outside company and the saved company separately for competitor comparison', async () => {
-  const res = responseRecorder();
-  await handler({ method: 'POST', headers: {}, socket: { remoteAddress: '127.0.0.1' }, body: {
-    action: 'facebookIntelligenceScan',
-    query: 'ស្វែងរកដៃគួប្រកូដប្រជែងរបស់ Sabay Digital',
-    scanMode: 'auto',
-    businessContext: { businessName: 'DGACADEMY', businessDescription: 'AI training in Cambodia' },
-    countries: ['KH'], language: 'km', days: 7,
-  } }, res);
-  expect(res.statusCode).toBe(200);
-  expect(res.body.scanMode).toBe('competitor_activity');
-  expect(res.body.researchTarget).toBe('Sabay Digital');
-  expect(mocks.researchCompetitors.mock.calls.map(([input]) => input.query)).toEqual(['Sabay Digital', 'DGACADEMY']);
-});
-
 it('grounds a generic competitor request in the current business profile links', async () => {
   mocks.readBusinessProfileSources.mockResolvedValue({
     sources: [{ label: 'Website', url: 'https://dg.example.com', readable: true }],

@@ -3,19 +3,25 @@ import { getYouTubeRedirectUri, exchangeYouTubeCode, saveYouTubeAutomationTokens
 import { initFirebaseAdmin } from '../_firebaseAdmin.js';
 import { readFacebookOAuthOwner, exchangeFacebookCode, saveFacebookPages, facebookRedirectUri } from '../_facebook.js';
 
+function facebookPopupResult(res, type, message) {
+  const origin = new URL(facebookRedirectUri()).origin;
+  const payload = JSON.stringify({ type, message }).replace(/</g, '\\u003c');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.status(200).send(`<!doctype html><html><body><p>${type === 'FACEBOOK_AUTH_SUCCESS' ? 'Facebook Page connected.' : 'Facebook Page connection failed. Return to the app for details.'}</p><script>window.opener?.postMessage(${payload},${JSON.stringify(origin)});window.close();</script></body></html>`);
+}
+
 async function handleFacebookCallback(req, res, code) {
   const ownerId = readFacebookOAuthOwner(req, res);
-  if (!ownerId) return res.status(400).send('Invalid or expired Facebook login attempt. Please connect again.');
+  if (!ownerId) return facebookPopupResult(res, 'FACEBOOK_AUTH_ERROR', 'Facebook login expired or was interrupted. Please try connecting again.');
+  if (!code) return facebookPopupResult(res, 'FACEBOOK_AUTH_ERROR', 'Facebook did not grant access. Check that the Meta app is Live and its Page permissions have Advanced Access.');
   try {
     const pages = await exchangeFacebookCode(String(code));
-    if (!pages.length) return res.status(403).send('No Facebook Page with permission to create content was found.');
+    if (!pages.length) return facebookPopupResult(res, 'FACEBOOK_AUTH_ERROR', 'No Facebook Page with permission to create content was found. Choose a Page you manage and grant it to this app.');
     await saveFacebookPages(initFirebaseAdmin(), ownerId, pages);
-    const origin = new URL(facebookRedirectUri()).origin;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.status(200).send(`<!doctype html><html><body><p>Facebook Page connected. You can close this window.</p><script>window.opener?.postMessage({type:'FACEBOOK_AUTH_SUCCESS'},${JSON.stringify(origin)});window.close();</script></body></html>`);
+    return facebookPopupResult(res, 'FACEBOOK_AUTH_SUCCESS', 'Facebook Page connected.');
   } catch (error) {
     console.error('Facebook connection failed:', error?.message || error);
-    return res.status(502).send('Could not connect your Facebook Page. Check the Meta app permissions and try again.');
+    return facebookPopupResult(res, 'FACEBOOK_AUTH_ERROR', 'Could not finish connecting your Facebook Page. Check the Meta app permissions and try again.');
   }
 }
 
@@ -82,15 +88,15 @@ async function handleYouTubeCallback(req, res, code) {
 
 export default async function handler(req, res) {
   const code = req.query?.code;
+  if (String(req.query?.provider || '').toLowerCase() === 'facebook') {
+    return handleFacebookCallback(req, res, code);
+  }
   if (!code) {
     return res.status(400).send('No code provided');
   }
 
   if (String(req.query?.provider || '').toLowerCase() === 'youtube') {
     return handleYouTubeCallback(req, res, code);
-  }
-  if (String(req.query?.provider || '').toLowerCase() === 'facebook') {
-    return handleFacebookCallback(req, res, code);
   }
 
   // Anti-CSRF check: without this, anyone who obtains a `code` from their own

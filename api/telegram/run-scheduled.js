@@ -1,4 +1,6 @@
 import { startKhmerVideoJob } from '../_khmerVideo.js';
+import { recordBillingUsage } from '../_billing.js';
+import { videoCreditCost } from '../../shared/billingPlans.js';
 import admin from 'firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { initFirebaseAdmin } from '../_firebaseAdmin.js';
@@ -11,7 +13,7 @@ import { getScheduledCallbackBaseUrl } from '../_callbackUrl.js';
 import { notifyAdmins } from '../_alert.js';
 import { runUsageChecks } from '../_usageMonitor.js';
 import { isAuthorizedScheduledRequest } from '../_cronAuth.js';
-import { generateOpenRouterImage, startOpenRouterVideo } from '../_openrouter.js';
+import { generateOpenRouterImage, generateOpenRouterText, startOpenRouterVideo } from '../_openrouter.js';
 import { preparePlanVideoSpeech } from '../_videoSpeech.js';
 import { generateKhmerSpeech } from '../_khmerNarration.js';
 import { applyPosterTextOverlay } from '../_posterOverlay.js';
@@ -850,6 +852,14 @@ export default async function handler(req, res) {
         return res.status(400).json({ ok: false, error: 'The selected content plan item is not a video.' });
       }
       try {
+        {
+          const billing = await recordBillingUsage(db, item.userId, 'video', requestedPlanVideoId,
+            new Date(), videoCreditCost({ khmerSpeech: true }), 'content-plan-video');
+          if (!billing.allowed) {
+            await planRef.update({ status: 'PENDING', processingAt: null, billingBlockedAt: FieldValue.serverTimestamp(), billingMessage: 'Monthly video credits are used up. Open Plans to review your subscription.' });
+            return res.status(402).json({ ok: false, code: 'MONTHLY_QUOTA_EXCEEDED', error: 'Monthly video credits are used up.' });
+          }
+        }
         const profileSnap = await db.collection('business_profiles').doc(item.userId).get().catch(() => null);
         item.businessName = String(item.businessName || profileSnap?.data()?.businessName || '').trim();
         const speech = await preparePlanVideoSpeech(item);
@@ -1023,43 +1033,6 @@ export default async function handler(req, res) {
       // above any normal REVIEW backlog, just not unbounded.
       .limit(200)
       .get();
-    // A completed approval-required video may have been held by the former
-    // quality gate. Resume finalization from its stored media, never the paid
-    // provider start. The normal poll worker adds a warning to the bot prompt.
-    for (const reviewDoc of verifiedReviewSnapshot.docs.filter((doc) => {
-      const item = doc.data();
-      return item?.approvalRequired === true && item?.autoPublishDestinations === true
-        && item?.resultMediaUrl && item?.videoJobId && !item?.supersededBy;
-    }).slice(0, 10)) {
-      const resumed = await db.runTransaction(async (tx) => {
-        const fresh = await tx.get(reviewDoc.ref);
-        const item = fresh.data();
-        if (item?.status !== 'REVIEW' || item?.approvalRequired !== true || !item?.resultMediaUrl
-          || !item?.videoJobId || item?.supersededBy) return false;
-        const warnings = Array.isArray(item.approvalReviewWarnings)
-          ? item.approvalReviewWarnings.filter((warning) => typeof warning === 'string').slice(0, 3) : [];
-        if (item.speechVerification?.passed === false && !warnings.some((warning) => /speech verification/i.test(warning))) {
-          warnings.push(item.speechVerification?.unavailable
-            ? 'Speech verification: automatic Khmer speech checking was unavailable. Listen to the video before approving.'
-            : 'Speech verification: the Khmer speech did not match the requested narration. Listen before approving.');
-        }
-        if (item.imageFallbackReason && !warnings.some((warning) => warning.startsWith('Visual review:'))) {
-          warnings.push(`Visual review: ${item.imageFallbackReason}`);
-        }
-        tx.update(reviewDoc.ref, { status: 'PROCESSING', approvalReviewWarnings: warnings.slice(0, 3),
-          approvalQueueError: null, pollScheduledAt: null, approvalProcessingClaimedAt: null });
-        return true;
-      });
-      if (!resumed) continue;
-      try {
-        await scheduleContentPlanPoll(req, reviewDoc.id);
-        await reviewDoc.ref.update({ pollScheduledAt: FieldValue.serverTimestamp(), pollSchedulingError: null });
-        results.push({ id: reviewDoc.id, ok: true, contentPlan: true, approvalReviewRecovered: true });
-      } catch (error) {
-        await reviewDoc.ref.update({ pollSchedulingError: String(error?.message || error).slice(0, 300) });
-        results.push({ id: reviewDoc.id, ok: false, contentPlan: true, approvalReviewRecoveryDeferred: true });
-      }
-    }
     const verifiedReviewDocs = verifiedReviewSnapshot.docs
       .filter((doc) => doc.data()?.speechVerification?.passed === true && doc.data()?.resultMediaUrl && !doc.data()?.imageFallbackReason)
       .slice(0, 10);
@@ -1179,12 +1152,39 @@ export default async function handler(req, res) {
       }
       const item = claim.post;
       try {
+        {
+          const billing = await recordBillingUsage(db, item.userId, 'image', planDoc.id, new Date(), 1, 'content-plan-image');
+          if (!billing.allowed) {
+            await planDoc.ref.update({ status: 'PENDING', billingBlockedAt: FieldValue.serverTimestamp(), billingMessage: 'Monthly image allowance reached. Open Plans to review your subscription.' });
+            results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: 'billing_limit' });
+            continue;
+          }
+        }
         const image = await generateOpenRouterImage({
-          prompt: `${item.prompt}\n\nFor this content-plan image, make a credible real-camera photograph of the actual topic. Show a real Cambodian setting and purposeful subject or activity when relevant. Avoid futuristic cityscapes, glowing pathways, CGI, generic posed models, and invented symbols. Do not put any words, captions, signs, logos, buttons or poster layout in the photograph; the app will frame it as a smaller image and add exact typography separately.`,
+          prompt: `${item.prompt}\n\nFor this content-plan image, make a credible real-camera photograph of the actual topic. Show a real Cambodian setting and purposeful subject or activity when relevant. Every visible person has natural uncovered hair appropriate to the actual scene. Keep upper-left and lower-left areas visually calm for exact typography while the main subject remains clear. Avoid generic posed models and invented symbols. Do not put any words, captions, signs, logos, buttons or poster layout in the photograph; the app will add exact typography separately.`,
           aspectRatio: item.aspectRatio || '1:1',
         });
         const profileSnap = await db.collection('business_profiles').doc(item.userId).get().catch(() => null);
-        const postered = await applyPosterTextOverlay(image.imageUrl, item.headline || '', item.cta || '');
+        let headline = String(item.headline || '').trim();
+        let cta = String(item.cta || '').trim();
+        const khmer = /[\u1780-\u17ff]/u;
+        if (headline && cta && khmer.test(headline) !== khmer.test(cta)) {
+          try {
+            const englishPart = khmer.test(headline) ? cta : headline;
+            const translated = String(await generateOpenRouterText({
+              system: 'Translate short poster copy into natural Khmer. Return only the translated phrase with no quotation marks or explanation. Preserve exact brand and product names.',
+              prompt: `Translate this poster text into natural Khmer while preserving proper names exactly: ${englishPart}`,
+              maxTokens: 120,
+            }) || '').trim().replace(/^["'“”]+|["'“”]+$/g, '');
+            if (khmer.test(translated)) {
+              if (khmer.test(headline)) cta = translated.slice(0, 60);
+              else headline = translated.slice(0, 120);
+            }
+          } catch (error) {
+            console.error('Could not align poster text language:', error);
+          }
+        }
+        const postered = await applyPosterTextOverlay(image.imageUrl, headline, cta);
         const watermarked = await applyLogoWatermarkServer(postered, profileSnap?.data()?.logoDataUrl);
         const uploaded = await uploadMediaDataUrl({ mediaDataUrl: watermarked, mediaType: 'photo' });
         // Persist the durable ImageKit URL as soon as the (paid) image exists, before
@@ -1289,6 +1289,15 @@ export default async function handler(req, res) {
       }
       const item = claim.post;
       try {
+        {
+          const billing = await recordBillingUsage(db, item.userId, 'video', planDoc.id,
+            new Date(), videoCreditCost({ khmerSpeech: true }), 'content-plan-video');
+          if (!billing.allowed) {
+            await planDoc.ref.update({ status: 'PENDING', billingBlockedAt: FieldValue.serverTimestamp(), billingMessage: 'Monthly video credits are used up. Open Plans to review your subscription.' });
+            results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: 'billing_limit' });
+            continue;
+          }
+        }
         const profileSnap = await db.collection('business_profiles').doc(item.userId).get().catch(() => null);
         item.businessName = String(item.businessName || profileSnap?.data()?.businessName || '').trim();
         const speech = await preparePlanVideoSpeech(item);

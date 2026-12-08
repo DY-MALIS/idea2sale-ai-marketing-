@@ -20,13 +20,13 @@ const RATE_LIMITED_PATTERN = /response: 429/i;
 const RETRY_DELAY_MS = 1200;
 const MAX_ATTEMPTS = 2;
 
-const synthesizeOnce = async ({ input, voice, rate }) => {
+const synthesizeOnce = async ({ input, voice, rate, pitch }) => {
   const audioPath = join(tmpdir(), `aime-khmer-${randomUUID()}.mp3`);
   const tts = new EdgeTTS({
     voice,
     lang: 'km-KH',
     rate,
-    pitch: 'default',
+    pitch,
     volume: '+10%',
     outputFormat: 'audio-24khz-96kbitrate-mono-mp3',
     timeout: 30000,
@@ -50,13 +50,13 @@ const synthesizeOnce = async ({ input, voice, rate }) => {
   }
 };
 
-export async function synthesizeKhmerSpeechViaEdge({ input, voice = 'km-KH-SreymomNeural', rate = '+0%' }) {
+export async function synthesizeKhmerSpeechViaEdge({ input, voice = 'km-KH-SreymomNeural', rate = '+0%', pitch = 'default' }) {
   if (!/[\u1780-\u17ff]/u.test(input || '')) throw new Error('Khmer narration text is required.');
   if (!KHMER_VOICES.has(voice)) throw new Error('Unsupported Edge Khmer voice.');
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
-      return await synthesizeOnce({ input, voice, rate });
+      return await synthesizeOnce({ input, voice, rate, pitch });
     } catch (error) {
       if (attempt === MAX_ATTEMPTS || !RATE_LIMITED_PATTERN.test(error?.message || '')) throw error;
       console.warn(`Edge TTS rate-limited (429); retrying once in ${RETRY_DELAY_MS}ms.`);

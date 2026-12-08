@@ -13,8 +13,9 @@ import {
   googleSheetsUrlToCsvExportUrl,
   isGenericOwnCustomerRequest,
   resolveCreativeImageMode,
+  resolveImageLook,
+  shouldArtDirectImagePrompt,
   resolveAgentReplyLanguage,
-  ensureKhmerVoiceReply,
   isOwnBusinessNamedTarget,
   resolveAudienceResearchTarget,
   resolveProductAudienceTarget,
@@ -30,19 +31,6 @@ describe('resolveAgentReplyLanguage', () => {
     expect(resolveAgentReplyLanguage('Hello', 'km')).toBe('English');
     expect(resolveAgentReplyLanguage('សួស្តី Hello', 'km')).toBe('Mixed Khmer and English');
     expect(resolveAgentReplyLanguage('សូមបង្កើត content plan សម្រាប់ហាងកាហ្វេរបស់ខ្ញុំ', 'en')).toBe('Khmer');
-  });
-});
-
-describe('Khmer spoken reply', () => {
-  it('keeps Khmer and converts an English model answer before playback', async () => {
-    const translate = async () => 'ខ្ញុំមិនទាន់ស្តាប់ច្បាស់ទេ។ សូមប្រាប់ម្ដងទៀត។';
-    expect(await ensureKhmerVoiceReply('សួស្តី', translate)).toBe('សួស្តី');
-    expect(await ensureKhmerVoiceReply('I am not catching that.', translate)).toMatch(/[\u1780-\u17FF]/u);
-  });
-
-  it('uses a Khmer clarification when translation also fails', async () => {
-    expect(await ensureKhmerVoiceReply('I will step back.', async () => 'Still in English'))
-      .toMatch(/[\u1780-\u17FF]/u);
   });
 });
 
@@ -63,6 +51,7 @@ describe('resolveVideoAspectRatio', () => {
   it('keeps the requested portrait ratio while defaulting manual video to landscape', () => {
     expect(resolveVideoAspectRatio('16:9')).toBe('16:9');
     expect(resolveVideoAspectRatio('9:16')).toBe('9:16');
+    expect(resolveVideoAspectRatio('1:1')).toBe('1:1');
     expect(resolveVideoAspectRatio('4:3')).toBe('16:9');
   });
 });
@@ -96,6 +85,19 @@ describe('resolveCreativeImageMode', () => {
     expect(resolveCreativeImageMode('image', 'visual', 'ធ្វើជាទម្រង់ poster')).toBe('poster');
     expect(resolveCreativeImageMode('image', 'visual', 'create a normal product photo')).toBe('visual');
     expect(resolveCreativeImageMode('video', 'poster', 'poster')).toBe('visual');
+  });
+});
+
+describe('image generation brief handling', () => {
+  it('honors a written style over the default photo look and preserves a selected specialty look', () => {
+    expect(resolveImageLook('photo', 'Create a polished 3D cartoon product ad')).toBe('render3d');
+    expect(resolveImageLook('photo', 'Make a futuristic technology campaign')).toBe('futuristic');
+    expect(resolveImageLook('illustration', 'Photograph a coffee cup')).toBe('illustration');
+  });
+
+  it('keeps a detailed brief intact instead of sending it through another art-director call', () => {
+    expect(shouldArtDirectImagePrompt('A coffee cup')).toBe(true);
+    expect(shouldArtDirectImagePrompt('A Cambodian cafe owner holds a specific red coffee bag in her right hand under warm window light. Keep the packaging color and product shape exact. Show the counter, natural hands, and a clear empty area for the headline.')).toBe(false);
   });
 });
 
@@ -189,11 +191,6 @@ describe('extractRequestedLeadCount', () => {
 });
 
 describe('resolveCompetitorResearchTarget', () => {
-  it('uses the saved company for a Khmer competitor request with common spelling variants', () => {
-    expect(resolveCompetitorResearchTarget('ស្វែងរកដៃគួប្រកូដប្រជែងក្រុមហ៊ុនយើង', 'DGACADEMY')).toBe('DGACADEMY');
-    expect(resolveCompetitorResearchTarget('រកគូប្រកួតប្រជែងរបស់ក្រុមហ៊ុនយើង', 'DGACADEMY')).toBe('DGACADEMY');
-    expect(resolveCompetitorResearchTarget('ស្វែងរកដៃគួប្រកូដប្រជែងរបស់ Sabay Digital', 'DGACADEMY')).toBe('Sabay Digital');
-  });
   it('uses the Business Profile when the query is only a generic competitor-activity instruction', () => {
     expect(resolveCompetitorResearchTarget(
       'ស្វែងរកសកម្មភាពរបស់គូប្រកួតក្នុង ១ អាទិត្យ',

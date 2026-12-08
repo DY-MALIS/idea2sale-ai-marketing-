@@ -13,6 +13,7 @@
     "test": "vitest run --configLoader runner",
     "grant-admin": "node scripts/grant-admin.js",
     "backfill-users": "node scripts/backfill-users.js",
+    "set-subscription": "node scripts/set-subscription.js",
     "migrate-user-data": "node scripts/migrate-user-data.js"
   },
   "dependencies": {

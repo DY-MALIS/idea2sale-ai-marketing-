@@ -18,6 +18,8 @@ const Automation = lazy(() => import('./components/Automation'));
 import Auth from './components/Auth';
 import LegalPage from './components/LegalPage';
 const SecurityCenter = lazy(() => import('./components/SecurityCenter'));
+const UsageDashboard = lazy(() => import('./components/UsageDashboard'));
+const BillingPage = lazy(() => import('./components/BillingPage'));
 const FacebookScanner = lazy(() => import('./components/FacebookScanner'));
 import BusinessProfile from './components/BusinessProfile';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -120,7 +122,7 @@ export default function App() {
 
   const effectivelyAuthenticated = !!user || isDemoMode;
   const isPublicHome = pathname === '/' || pathname === '/about';
-  
+
   const handleCreativeAutomation = (request: CreativeAutomationRequest) => {
     setCreativeAutomation({ owner: accountKey, request });
     setActiveTab(request.kind === 'video' ? 'video-voice' : 'poster-gen');
@@ -158,6 +160,8 @@ export default function App() {
       case 'saved-leads': return <SavedLeads />;
       case 'automation': return <Automation />;
       case 'security-center': return <SecurityCenter />;
+      case 'usage-dashboard': return <UsageDashboard />;
+      case 'billing': return <BillingPage />;
       case 'facebook-scanner': return <FacebookScanner onCreativeAutomation={handleCreativeAutomation} />;
       default: return <Copywriter />;
     }
@@ -180,9 +184,28 @@ export default function App() {
     return <LegalPage type="privacy" />;
   }
 
+  if (pathname === '/pricing') {
+    return <div className="min-h-screen bg-mesh font-sans">
+      <nav aria-label="Pricing navigation" className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 pt-5">
+        <a href="/" className="font-bold text-brand-700 hover:underline dark:text-brand-300">aime.angkorgate</a>
+        <button type="button" onClick={() => {
+          const nextLanguage = language === 'km' ? 'en' : 'km';
+          setLanguage(nextLanguage);
+          const url = new URL(window.location.href);
+          url.searchParams.set('lang', nextLanguage);
+          window.history.replaceState(null, '', url);
+        }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          {language === 'km' ? 'English' : 'ភាសាខ្មែរ'}
+        </button>
+      </nav>
+      <Suspense fallback={<div className="p-10 text-center text-slate-500">{t('processing')}</div>}>
+        <BillingPage />
+      </Suspense>
+    </div>;
+  }
 
   return (
-    <div className={`flex flex-col min-h-screen font-sans bg-mesh overflow-x-hidden ${effectivelyAuthenticated && !isPublicHome ? 'dark workspace-theme' : ''}`}>
+    <div className="flex flex-col min-h-screen font-sans bg-mesh overflow-x-hidden">
       {/* Top Header with Language Switcher - Always Visible */}
       {effectivelyAuthenticated && !isPublicHome && (
         <motion.button
@@ -298,26 +321,26 @@ export default function App() {
             isOpen={isMobileNavOpen}
             onClose={() => setIsMobileNavOpen(false)}
           />
-          
+
           <main className="min-w-0 flex-1 px-4 pb-8 pt-20 sm:px-6 lg:ml-72 lg:px-8 lg:pb-10 lg:pt-8">
             <div className="max-w-7xl mx-auto">
-              <div className="relative mb-5 overflow-hidden rounded-[1.75rem] border border-[#ffb353]/30 bg-[#17162e] p-6 text-white shadow-[0_24px_55px_-32px_rgba(25,18,57,0.85)] sm:p-8">
+              {activeTab !== 'usage-dashboard' && <div className="relative mb-5 overflow-hidden rounded-[1.75rem] border border-[#ffb353]/30 bg-[#17162e] p-6 text-white shadow-[0_24px_55px_-32px_rgba(25,18,57,0.85)] sm:p-8">
                 <div className="pointer-events-none absolute inset-0 bg-[url('/auth-keyboard-poster.webp')] bg-cover bg-[center_35%] opacity-40" aria-hidden="true" />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#15132d] via-[#15132d]/95 to-[#15132d]/35" aria-hidden="true" />
                 <div className="relative max-w-xl">
                   <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.2em] text-orange-200">Aime · Angkorgate</p>
                   <h1 className="text-2xl font-bold leading-tight text-white sm:text-3xl">{language === 'km' ? 'កន្លែងច្នៃប្រឌិតរបស់អ្នក' : 'Your creative workspace'}</h1>
                   <p className="mt-2 text-sm leading-6 text-white/80">{language === 'km' ? 'បង្កើត និងគ្រប់គ្រងមាតិកាសម្រាប់អាជីវកម្មរបស់អ្នកនៅកន្លែងតែមួយ។' : 'Create and manage content for your business in one place.'}</p>
-                  <div className="mt-5 flex max-w-md items-center gap-3 rounded-2xl border border-white/20 bg-white/10 p-3 backdrop-blur-md">
-                    <img src={activeBusiness?.logoDataUrl || '/favicon.svg'} alt="" className="h-10 w-10 rounded-xl border border-white/20 bg-white object-cover" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-orange-200">{language === 'km' ? 'ប្រវត្តិរូបអាជីវកម្មកំពុងប្រើ' : 'Active business profile'}</p>
-                      <p className="truncate text-sm font-semibold text-white">{activeBusiness?.businessName || (language === 'km' ? 'មិនទាន់កំណត់ឈ្មោះអាជីវកម្ម' : 'No business name saved')}</p>
-                    </div>
-                    <button type="button" onClick={() => setShowBusinessProfile(true)} className="rounded-full border border-orange-200/50 bg-orange-400/15 px-4 py-2 text-xs font-bold text-orange-100 hover:bg-orange-400/30">{language === 'km' ? 'កែប្រែ' : 'Edit'}</button>
-                  </div>
                 </div>
-              </div>
+              </div>}
+              {activeTab !== 'usage-dashboard' && <div className="mb-5 flex items-center gap-3 rounded-2xl border border-brand-100 bg-white/80 px-4 py-3 text-sm shadow-sm dark:border-slate-700 dark:bg-slate-800/80">
+                <img src={activeBusiness?.logoDataUrl || '/favicon.svg'} alt="" className="h-9 w-9 rounded-lg object-cover" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{language === 'km' ? 'ប្រវត្តិរូបអាជីវកម្មកំពុងប្រើ' : 'Active business profile'}</p>
+                  <p className="truncate font-semibold text-brand-700 dark:text-brand-300">{activeBusiness?.businessName || (language === 'km' ? 'មិនទាន់កំណត់ឈ្មោះអាជីវកម្ម' : 'No business name saved')}</p>
+                </div>
+                <button type="button" onClick={() => setShowBusinessProfile(true)} className="rounded-xl px-3 py-2 font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-slate-700">{language === 'km' ? 'កែប្រែ' : 'Edit'}</button>
+              </div>}
               <Suspense fallback={<div className="min-h-64 animate-pulse rounded-xl bg-white/60 dark:bg-slate-800/60" aria-label="Loading section" />}>
                 <div key={activeTab}>
                   {/* key={activeTab} resets the boundary on every tab switch, so a crash in

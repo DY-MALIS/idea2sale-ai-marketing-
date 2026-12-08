@@ -27,7 +27,7 @@ const verificationUnavailableError = ({ expected, cause, method, response }) => 
 
 export async function preparePlanVideoSpeech(item) {
   const prompt = String(item.prompt || '');
-  const duration = 8;
+  const duration = [4, 6, 8].includes(Number(item.duration)) ? Number(item.duration) : 8;
   if (item.voiceOverWanted === false || (item.voiceOverWanted !== true && wantsSilentVideo(prompt))) {
     return { prompt: nativeSpeechPrompt(prompt, ''), script: '', mode: 'silent' };
   }
@@ -49,26 +49,21 @@ export async function preparePlanVideoSpeech(item) {
   if (!script || !/[\u1780-\u17ff]/u.test(script)) throw new Error('Khmer narration text is required.');
   // Do not reject a single short clip from Khmer code-point counts. Khmer
   // vowels and combining signs make visually short text look artificially long
-  // to String.length, while startKhmerVideoJob measures the real synthesized
-  // waveform and can safely expand a 4/6-second request up to the 8-second cost
-  // ceiling. The measured audio duration is the authoritative fit check.
+  // to String.length. The measured audio duration is the authoritative fit
+  // check before a paid video is submitted.
   const performanceStyle = String(item.performanceStyle || 'Warm and trustworthy. Speak in a natural Cambodian conversational voice at an everyday social-video pace. Fully pronounce every Khmer consonant, vowel, syllable and word ending; keep neighboring words distinct. Use at most one brief clause-boundary pause, vary pitch naturally, and finish cleanly without an announcer tone or theatrical exaggeration.');
   const visual = visualOnlyVideoPrompt(prompt);
-  const presenter = item.voiceGender === 'Male' ? 'young adult Cambodian man, age 18 to 25' : 'young adult Cambodian woman, age 18 to 25';
+  const illustrated = /3D cartoon|flat vector illustration|illustrated look|បែបតុក្កតា 3D|បែបគំនូរវិចិត្រ/iu.test(visual);
+  const male = item.voiceGender === 'Male';
+  const presenter = male ? 'young adult Cambodian man, age 18 to 25' : 'young adult Cambodian woman, age 18 to 25';
+  const selectedVoice = male ? 'male' : 'female';
   return {
     script,
     mode: 'edge-seedance',
     performanceStyle,
-    prompt: `${visual}\nREAL-TIME 1X SPEAKING SHOT. Use the same ${presenter} from the reference image in an eye-level medium close-up. Only the primary presenter speaks; others stay silent. Head forward; face tack-sharp; lips, jaw and hands clear without motion blur. Supplied audio is the master clock for frame-by-frame lip timing. Locked camera, natural human motion, never slow motion.`,
-    avatarPrompt: `${visual}\nSPEAKING-SHOT OVERRIDE: Create one clearly dominant photorealistic primary ${presenter}. When the scene suits it (a workplace, shop, meeting, or service moment), include two or three distinct supporting Cambodian coworkers or customers as real, clearly visible people with their own distinct look -- not a single blurred extra. Everyone is age 18 to 25 and wears clean, tasteful modern company-office clothing. The primary presenter has a warm, approachable expression with a slight genuine smile, confident straight-on eye contact and relaxed upright posture in a stable eye-level medium close-up from mid-torso upward. The primary face occupies at least one third of the frame height; lips, jawline, eyes and both hands are tack-sharp, high-detail and evenly lit, in crisp focus with no blur, haze or softness anywhere in the frame. Start with the hands visible, relaxed and separated near a relevant work prop, ready for a small task action; do not clasp, fold or hide them. Keep the mouth gently closed in the starting frame. Supporting people stay behind or beside the presenter, clearly visible in reasonable focus (never reduced to a vague blurred shape), and keep their mouths at rest -- only the primary presenter speaks. Authentic uncluttered Cambodian workplace background. No text, captions, logos or exaggerated pose.`,
-    // Many earlier revisions of this prompt tuned the exact gesture count and
-    // millisecond timing of discrete start-stop bursts (see git history) without
-    // fixing reports of stiff, sparse, unattractive motion. A burst-then-freeze
-    // structure is itself the likely cause -- real conversational body language
-    // is continuous and overlapping, not isolated poses with rest in between.
-    // This asks for continuous, varied, never-still motion instead of counting
-    // gestures, and calls out full, visible mouth shapes explicitly.
-    motionPrompt: `TOP PRIORITY: PRECISE AUDIO-DRIVEN HUMAN SPEECH. Match each mouth shape to its audio phoneme with a full, clear, natural mouth opening on every syllable -- never a small, stiff, barely-moving mouth; jaw, lips and cheeks stay synchronized frame by frame at natural 1x. CONTINUOUS LIVELY ENERGY: hands, arms and upper body keep moving naturally and fluidly for the entire clip at ordinary real-world speed, flowing from one gesture straight into the next with no pause, freeze or held pose -- the way a confident, animated creator actually talks on camera. Vary the gestures (open palms, a light point, a small count, leaning in) so none repeats. Keep natural breathing, blinking and eye-focus changes, and an engaged, expressive face throughout -- animated eyebrows, alert eyes, a genuine smile on positive beats, never a flat or mannequin-still stare. Locked camera; no slow motion or a robotic stop-start rhythm.`,
+    prompt: `CAST LOCK: The only speaking presenter is a ${presenter}; the supplied narration is an unmistakably ${selectedVoice} adult voice. Face, body and voice all match this selection. ${visual}\nREAL-TIME SPEAKING SHOT. Keep the presenter's face and hands visible in an eye-level medium close-up, with the relevant product or task in frame. Only this presenter articulates speech. Match lip and jaw motion to the supplied audio; use crisp natural movement and no slow motion.`,
+    avatarPrompt: `CAST LOCK: Create one clearly dominant ${illustrated ? 'illustrated' : 'photorealistic'} primary ${presenter}; never substitute a presenter of another gender. ${visual}\nCommercial starting frame: ${illustrated ? 'match the requested illustration or 3D cartoon style with stable character design, coherent colors and expressive features' : 'authentic location, flattering natural light, accurate skin and material textures'}, strong composition with the face and relevant product or task both easy to see. Dress the presenter neatly for the actual setting, such as a cafe, shop or workplace, instead of default office clothes. Frame from mid-torso upward at eye level; keep the face, mouth and both hands sharp and unobstructed. The presenter looks engaged and approachable, with a relaxed upright posture and mouth closed before speech. Hands rest naturally near the product or task, ready for the first action. Include supporting people only if the requested scene needs them; they remain secondary and silent. No generated text, captions or exaggerated pose.`,
+    motionPrompt: `TOP PRIORITY: PRECISE AUDIO-DRIVEN HUMAN SPEECH. The selected ${selectedVoice} presenter makes full natural mouth shapes for each audible syllable; lips, jaw and cheeks stay synchronized frame by frame at ordinary real-world speed. MEANINGFUL ACTION: Start the first useful action immediately, then show two or three distinct gestures or task steps tied to the spoken clauses. Handle or demonstrate the real subject instead of waving, random pointing or constant hand motion. Let hands settle naturally between actions without a frozen pose. Keep subtle breathing, blinking, shifting gaze and facial reactions appropriate to the words. End on a clear product or result view. No slow motion, theatrical acting or robotic stop-start rhythm.`,
   };
 }
 

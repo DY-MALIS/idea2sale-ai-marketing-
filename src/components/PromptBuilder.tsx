@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { Check, ChevronDown, Copy, Loader2, Sparkles, Zap } from 'lucide-react';
 import { cn } from '../lib/utils';
 
@@ -183,7 +183,30 @@ interface Selection {
   colors: string;
   subject: string;
   details: string;
+  inspiration?: string;
+  foodVideoType: string;
+  foodVideoStyle: string;
 }
+
+const FOOD_VIDEO_TYPES = [
+  { id: 'process', en: 'Cooking Process', km: 'ដំណើរការចម្អិន', icon: '👨‍🍳', summaryEn: 'Ingredients → cooking → finished dish', summaryKm: 'គ្រឿងផ្សំ → ចម្អិន → ម្ហូបរួចរាល់', direction: 'Show the ingredients being prepared, the actual cooking action, and the finished dish in a coherent 8-second sequence.' },
+  { id: 'showcase', en: 'Food Showcase', km: 'បង្ហាញមុខម្ហូប', icon: '🍽️', summaryEn: 'A beautiful close-up of the dish', summaryKm: 'ថតជិតមុខម្ហូបឱ្យស្អាត', direction: 'Show the finished dish as the hero, with an appetizing close-up, natural steam and a smooth camera move.' },
+  { id: 'recipe', en: 'Quick Recipe', km: 'រូបមន្តខ្លី', icon: '📖', summaryEn: 'A quick visual recipe', summaryKm: 'រូបមន្តខ្លីជារូបភាព', direction: 'Show a quick visual recipe: recognizable ingredients, one clear preparation step, and the final plated dish.' },
+  { id: 'preparation', en: 'Food Preparation', km: 'ការរៀបចំម្ហូប', icon: '🍲', summaryEn: 'Preparing fresh ingredients', summaryKm: 'រៀបចំគ្រឿងផ្សំថ្មីៗ', direction: 'Show hands washing, chopping and arranging the real ingredients before cooking.' },
+] as const;
+
+const FOOD_VIDEO_STYLES = [
+  { id: 'cinematic', en: 'Cinematic', km: 'បែបភាពយន្ត', direction: 'Use cinematic framing, graceful camera motion and polished color grading.' },
+  { id: 'realistic', en: 'Realistic Cooking', km: 'ចម្អិនពិតប្រាកដ', direction: 'Film authentic cooking with believable hands, utensils, ingredients and natural movement.' },
+  { id: 'khmer', en: 'Traditional Khmer Kitchen', km: 'ផ្ទះបាយខ្មែរប្រពៃណី', direction: 'Set the scene in an authentic traditional Khmer kitchen with appropriate local ingredients and utensils.' },
+] as const;
+
+const foodVideoDirection = (s: Selection, mode: PromptBuilderMode) => {
+  if (mode !== 'video' || s.category !== 'food') return '';
+  const type = FOOD_VIDEO_TYPES.find((item) => item.id === s.foodVideoType) || FOOD_VIDEO_TYPES[0];
+  const style = FOOD_VIDEO_STYLES.find((item) => item.id === s.foodVideoStyle) || FOOD_VIDEO_STYLES[0];
+  return `${type.direction} ${style.direction}`;
+};
 
 export const composePrompt = (s: Selection, mode: PromptBuilderMode, lang: PromptLang = 'en') => {
   const category = findCategory(s.category);
@@ -193,6 +216,7 @@ export const composePrompt = (s: Selection, mode: PromptBuilderMode, lang: Promp
   const camera = findChoice(CAMERA, s.camera);
   const colors = findChoice(COLORS, s.colors);
   const details = s.details.trim();
+  const inspiration = s.inspiration?.trim() || '';
 
   if (lang === 'km') {
     const subject = s.subject.trim() ? `${s.subject.trim()} ជាតួឯកច្បាស់លាស់` : category.subjectKm;
@@ -200,7 +224,7 @@ export const composePrompt = (s: Selection, mode: PromptBuilderMode, lang: Promp
     const p1 = `${TYPE_NOUN.km[mode]} ${look.textKm} សម្រាប់${category.contextKm} ដោយមើលតាមភ្នែករបស់${category.roleKm}។ បង្ហាញ${subject} ${category.actionKm} ${category.settingKm}។`;
     const p2 = `អារម្មណ៍៖ ${mood.textKm}។ ពន្លឺ៖ ${lighting.textKm}។ ${mode === 'video' ? 'ចលនាកាមេរ៉ា' : 'មុំថត'}៖ ${cameraText}។ ពណ៌៖ ${colors.textKm}។`;
     const p3 = details ? `ព័ត៌មានបន្ថែម៖ ${details}។` : '';
-    return [p1, p2, p3, QUALITY.km[mode]].filter(Boolean).join('\n\n');
+    return [p1, p2, p3, inspiration ? `ស្ទីលយោង៖ ${inspiration}។ យកតែប្លង់ ពន្លឺ និងអារម្មណ៍ មិនចម្លងម៉ាក ឬអក្សរ។` : '', QUALITY.km[mode], mode === 'video' ? 'វីដេអូមានរយៈពេល ៨ វិនាទី។' : '', foodVideoDirection(s, mode)].filter(Boolean).join('\n\n');
   }
 
   const subject = s.subject.trim() ? `${s.subject.trim()}, featured as the clear hero` : category.subject;
@@ -208,7 +232,7 @@ export const composePrompt = (s: Selection, mode: PromptBuilderMode, lang: Promp
   const p1 = `A ${look.text} ${TYPE_NOUN.en[mode]} for ${category.context}, created with the eye of a ${category.role}. It shows ${subject}, ${category.action}, ${category.setting}.`;
   const p2 = `The mood is ${mood.text}. The scene is lit with ${lighting.text}. ${mode === 'video' ? 'The camera moves with' : 'It is framed as'} ${cameraText}. The color palette uses ${colors.text}.`;
   const p3 = details ? `Extra details: ${details}.` : '';
-  return [p1, p2, p3, QUALITY.en[mode]].filter(Boolean).join('\n\n');
+  return [p1, p2, p3, inspiration ? `Style inspiration: ${inspiration}. Use its composition, lighting, color and mood as direction only; do not copy a brand, logo, text or exact artwork.` : '', QUALITY.en[mode], mode === 'video' ? 'The complete clip is 8 seconds.' : '', foodVideoDirection(s, mode)].filter(Boolean).join('\n\n');
 };
 
 interface ChipGroupProps {
@@ -282,9 +306,9 @@ const CategoryTiles: React.FC<{ value: string; onChange: (id: string) => void; k
 interface PromptBuilderProps {
   mode: PromptBuilderMode;
   language: string;
-  onPromptChange: (prompt: string) => void;
+  onPromptChange: (prompt: string, look: string) => void;
   /** Create the prompt and immediately start generation with it. */
-  onGenerate?: (prompt: string) => void;
+  onGenerate?: (prompt: string, look: string) => void;
   /** Controlled look, so the form's style (and server template) follows the chip. */
   look?: string;
   onLookChange?: (look: string) => void;
@@ -305,6 +329,9 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
     colors: 'natural',
     subject: '',
     details: '',
+    inspiration: '',
+    foodVideoType: 'process',
+    foodVideoStyle: 'cinematic',
   });
   const [copied, setCopied] = useState(false);
   const [lastPrompt, setLastPrompt] = useState('');
@@ -348,7 +375,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
     const prompt = composePrompt(finalSelection, mode, isVideo ? 'en' : lang);
     setKhmerMeaning(isVideo ? composePrompt(finalSelection, mode, 'km') : '');
     setLastPrompt(prompt);
-    onPromptChange(prompt);
+    onPromptChange(prompt, currentLook);
     return prompt;
   };
 
@@ -370,6 +397,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
           mode,
           subject: selection.subject,
           details: selection.details,
+          inspiration: selection.inspiration,
           look: findChoice(LOOKS, currentLook).text,
           mood: findChoice(MOODS, selection.mood).text,
           lighting: findChoice(LIGHTING, selection.lighting).text,
@@ -383,7 +411,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
       const prompt = String(data.text);
       setKhmerMeaning('');
       setLastPrompt(prompt);
-      onPromptChange(prompt);
+      onPromptChange(prompt, currentLook);
       return prompt;
     } catch (error) {
       console.error('AI prompt writing failed:', error);
@@ -425,7 +453,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
       <div>
         <p className="text-base font-bold text-brand-700 dark:text-brand-300">
           {compact
-            ? (km ? '③ រូបថតសម្រាប់ Poster' : '③ Poster photo')
+            ? (km ? 'បង្កើតរូបភាពសម្រាប់ Poster' : 'Create your poster visual')
             : (km ? 'បង្កើត Prompt ដោយមិនចាំបាច់សរសេរ' : 'Create your prompt — no writing needed')}
         </p>
         <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
@@ -441,15 +469,43 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
             : (km ? '១. ផ្សព្វផ្សាយអ្វី?' : '1. What are you promoting?')}
         </p>
         <CategoryTiles value={selection.category} onChange={chooseCategory} km={km} label={km ? 'ប្រធានបទ' : 'Topic'} />
+        {isVideo && selection.category === 'food' && (
+          <div className="space-y-3 border-t border-brand-100 pt-4 dark:border-slate-700">
+            <p className={sectionLabel}>{km ? '២. ប្រភេទវីដេអូម្ហូប' : '2. What type of video?'}</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label={km ? 'ប្រភេទវីដេអូ' : 'Food video type'}>
+              {FOOD_VIDEO_TYPES.map((option) => <button key={option.id} type="button" role="radio" aria-checked={selection.foodVideoType === option.id} onClick={() => update({ foodVideoType: option.id })}
+                className={cn('flex min-h-[96px] flex-col items-start justify-center gap-1 rounded-xl border p-3 text-left text-sm font-semibold', selection.foodVideoType === option.id ? 'border-brand-500 bg-brand-50 text-brand-700 ring-1 ring-brand-500 dark:bg-slate-800 dark:text-brand-300' : 'border-brand-200 bg-white dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200')}>
+                <span className="text-lg" aria-hidden="true">{option.icon}</span><span>{km ? option.km : option.en}</span>
+                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">{km ? option.summaryKm : option.summaryEn}</span>
+              </button>)}
+            </div>
+          </div>
+        )}
+        {isVideo && selection.category === 'food' && <p className={sectionLabel}>{km ? '៣. ឈ្មោះមុខម្ហូប' : '3. Dish name'}</p>}
         <input
           type="text"
           value={selection.subject}
           onChange={(event) => update({ subject: event.target.value })}
-          placeholder={aiMode
+          placeholder={isVideo && selection.category === 'food'
+            ? (km ? 'ឈ្មោះមុខម្ហូប (មិនចាំបាច់)' : 'Dish name (optional)')
+            : aiMode
             ? (km ? 'ផលិតផល ឬគំនិត (មិនចាំបាច់ — ទុកទទេ AI ជ្រើសឲ្យ)' : 'Product or idea (optional — leave empty and AI picks)')
             : (km ? 'ឈ្មោះផលិតផល (មិនចាំបាច់)' : 'Product name (optional)')}
           className={cn(inputClass, aiMode && 'border-brand-500 ring-1 ring-brand-500')}
         />
+        {isVideo && selection.category === 'food' && (
+          <div className="space-y-2 pt-2">
+            <p className={sectionLabel}>{km ? '៤. ស្ទីលវីដេអូ' : '4. Video style'}</p>
+            <div className="space-y-1" role="radiogroup" aria-label={km ? 'ស្ទីលវីដេអូម្ហូប' : 'Food video style'}>
+              {FOOD_VIDEO_STYLES.map((option) => <button key={option.id} type="button" role="radio" aria-checked={selection.foodVideoStyle === option.id} onClick={() => update({ foodVideoStyle: option.id })}
+                className="flex min-h-[40px] w-full items-center gap-3 rounded-lg px-2 text-left text-sm font-medium text-slate-700 hover:bg-brand-50 dark:text-slate-200 dark:hover:bg-slate-800">
+                <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2', selection.foodVideoStyle === option.id ? 'border-brand-500' : 'border-slate-400')} aria-hidden="true">
+                  {selection.foodVideoStyle === option.id && <span className="h-2 w-2 rounded-full bg-brand-500" />}
+                </span>{km ? option.km : option.en}
+              </button>)}
+            </div>
+          </div>
+        )}
         {aiMode && (
           <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
             {km ? '✨ AI ជ្រើសទិដ្ឋភាព ហើយប្រើជម្រើសខាងក្រោមដើម្បីសរសេរ prompt។' : '✨ AI picks the scene and uses your choices below to write the prompt.'}
@@ -460,9 +516,18 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
       {/* Style */}
       <div className="space-y-3">
         <p className={sectionLabel}>
-          {compact ? (km ? 'រចនាប័ទ្មរូបថត' : 'Photo style') : (km ? '២. រចនាប័ទ្ម' : '2. Style')}
+          {compact ? (km ? 'រចនាប័ទ្មរូបភាព' : 'Visual style') : isVideo && selection.category === 'food' ? (km ? '៥. ប្លង់រូបភាព' : '5. Visual look') : (km ? '២. រចនាប័ទ្ម' : '2. Style')}
         </p>
         <ChipGroup label="" options={LOOKS} value={currentLook} onChange={chooseLook} km={km} />
+        <label className="block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <span>{km ? 'ស្ទីលយោង (មិនចាំបាច់)' : 'Style inspiration (optional)'}</span>
+          <input type="text" value={selection.inspiration} onChange={(event) => update({ inspiration: event.target.value })}
+            placeholder={km ? 'ឧ. Poster ផលិតផលបែប Pinterest ពន្លឺកក់ក្ដៅ ពណ៌ត្នោត' : 'E.g. Pinterest product poster, warm light, chocolate palette'}
+            className={inputClass} />
+          <span className="block font-normal text-slate-500 dark:text-slate-400">
+            {km ? 'សូមពិពណ៌នាស្ទីលក្នុងរូបគំរូ។ លីងតែមួយមិនអាចឲ្យ AI មើលរូបបានទេ។' : 'Describe the reference style. A link alone does not let the image model see it.'}
+          </span>
+        </label>
       </div>
 
       {/* Optional fine-tuning, closed by default to keep the form calm */}
@@ -541,13 +606,15 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, onPromptC
               disabled={busy || aiBusy}
               onClick={async () => {
                 const prompt = await create();
-                if (prompt) onGenerate(prompt);
+                if (prompt) onGenerate(prompt, currentLook);
               }}
               className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f88b3e] to-[#e65d28] px-4 text-sm font-bold text-white shadow-md transition-opacity disabled:opacity-60"
             >
               <Sparkles size={16} />
               {mode === 'video'
                 ? (km ? 'Prompt + វីដេអូ' : 'Prompt + video')
+                : mode === 'poster'
+                  ? (km ? 'Prompt + Poster' : 'Prompt + poster')
                 : (km ? 'Prompt + រូបភាព' : 'Prompt + image')}
             </button>
           )}

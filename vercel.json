@@ -1,6 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
+    "api/admin/usage.js": {
+      "maxDuration": 60
+    },
+    "api/telegram/daily-usage-report.js": {
+      "maxDuration": 60
+    },
     "api/ai.js": {
       "maxDuration": 300,
       "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
@@ -24,6 +30,10 @@
     }
   },
   "crons": [
+    {
+      "path": "/api/telegram/daily-usage-report",
+      "schedule": "0 11 * * *"
+    },
     {
       "path": "/api/telegram/run-scheduled",
       "schedule": "0 3 * * *"

@@ -7,6 +7,7 @@ export const wantsSilentVideo = (prompt = '') => /\b(?:silent|no (?:speech|voice
 // exact drift is what let two of these keep leaving English loanwords unspelled
 // after the first one was fixed.
 export const KHMER_SCRIPT_ONLY_INSTRUCTION = 'Write every word in Khmer script only -- spell out any English word, abbreviation or number phonetically in Khmer letters (for example AI as "អេ អាយ") instead of leaving Latin letters, because the Khmer-only text-to-speech voice cannot read Latin script and will switch languages mid-sentence on any word left unspelled.';
+export const KHMER_VIDEO_COPY_DIRECTION = 'Start with a specific, attention-grabbing question or observation tied to the topic; then give one concrete benefit, useful fact or practical step; end with a brief natural next action only when the source supports it. Avoid generic greetings, vague praise, invented offers, and repeating the same idea. For cooking videos, explain a real cooking step instead of a sales call to action.';
 
 export function isKhmerOnlyNarration(value) {
   const script = String(value || '').trim();

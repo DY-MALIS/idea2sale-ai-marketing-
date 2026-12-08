@@ -24,7 +24,13 @@ export const syncUserDirectory = async (req, res) => {
     };
     const role = await db.runTransaction(async (transaction) => {
       const adminDoc = await transaction.get(db.collection('admins').doc(decoded.uid));
-      if (adminDoc.exists) return 'admin';
+      if (adminDoc.exists) {
+        const userRef = db.collection('users').doc(decoded.uid);
+        const legacyUserDoc = await transaction.get(userRef);
+        transaction.set(db.collection('admins').doc(decoded.uid), identity, { merge: true });
+        if (legacyUserDoc.exists) transaction.delete(userRef);
+        return 'admin';
+      }
       transaction.set(db.collection('users').doc(decoded.uid), identity, { merge: true });
       return 'user';
     });

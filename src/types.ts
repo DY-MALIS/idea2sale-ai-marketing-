@@ -32,6 +32,8 @@ export type TabType =
   | 'saved-leads'
   | 'automation'
   | 'security-center'
+  | 'usage-dashboard'
+  | 'billing'
   | 'facebook-scanner';
 
 export interface TargetPersona {
@@ -250,6 +252,13 @@ export interface BusinessProfileData {
   // copy, video prompts) needs before it can judge what's actually relevant,
   // rather than working from the business name alone.
   businessDescription?: string;
+  businessCategory?: string;
+  targetLocation?: string;
+  targetAudience?: string;
+  keyOffer?: string;
+  brandVoice?: string;
+  businessGoal?: string;
+  preferredCallToAction?: string;
   // Distilled from websiteUrl/facebookPageUrl/linkedinUrl by the
   // refreshBusinessKnowledge action in api/ai.js, automatically whenever
   // one of those links is new or changed on save (see BusinessProfile.tsx).

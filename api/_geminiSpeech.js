@@ -1,6 +1,7 @@
 import { redactSecrets } from './_openrouter.js';
 
-export async function generateGeminiSpeech({ input, voice = 'alloy', performanceStyle = '', context = '', voiceOverride }) {
+export async function generateGeminiSpeech({ input, voice = 'alloy', performanceStyle = '', context = '', voiceOverride, deliveryStyle = 'conversational' }) {
+  void context;
   const key = process.env.OPEN_ROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error('OPEN_ROUTER_API_KEY is not configured on the server.');
   const text = String(input || '').trim();
@@ -16,14 +17,22 @@ export async function generateGeminiSpeech({ input, voice = 'alloy', performance
     ? 'Charon'
     : 'Kore');
   const style = String(performanceStyle).trim()
-    || 'Warm, relaxed Cambodian Khmer, as if speaking to one person. Natural phrasing, gentle emphasis, clear words.';
-  // Gemini 3.8 TTS treats input as the transcript. Keep delivery directions in
-  // instructions so they cannot become spoken words or distort pronunciation.
-  const instructions = `Speak the input exactly as written in its original language. For Khmer, use a native Cambodian accent and pronounce phonetic Khmer brand names as written. ${style.slice(0, 500)}${context ? ` Context: ${String(context).slice(0, 200)}. Do not speak the context.` : ''}`;
+    || (deliveryStyle === 'news'
+      ? 'Composed, clear news explanation at a moderate human pace with brief clause pauses and natural emphasis.'
+      : 'Warm, clear conversational delivery at a normal, brisk everyday speaking speed -- like talking to a friend, not reciting slowly or dragging out words -- with crisp, distinct enunciation of every Khmer syllable so each word is still easy to make out.');
+  const delivery = deliveryStyle === 'news'
+    ? 'Sound like a real person explaining a news story to one listener: grounded, clear, composed and attentive. If the script is Khmer, use natural Cambodian pronunciation. Speak at a moderate, flowing pace with natural pitch movement, gently emphasize the important facts, and leave a brief breath-sized pause at meaningful clause boundaries. End sentences with a settled tone. Avoid a sales pitch, theatrical announcer voice, exaggerated excitement, sing-song rhythm, robotic monotone, and pauses after individual words.'
+    : 'Sound like a real person talking directly to one customer: use spontaneous breath, varied intonation, gentle emphasis on meaningful words, and a clear settled ending. Use a natural everyday social-video tempo, never faster than clear pronunciation allows. Do not use a slow measured AI/announcer cadence, drag out words, pause after each word, or add long dramatic gaps; do not rush or garble words either. Follow the meaning of the script rather than exaggerating every phrase. Vocal age: sound like a young Cambodian adult in their early-to-mid 20s -- a bright, light, energetic voice, not a deep, slow, gravelly, or aged/elderly-sounding one.';
+  // Keep scene notes and brand context out of the audio provider's input: when
+  // those appear alongside a script, a bad take can speak the instructions.
+  // The script itself supplies the meaning needed for natural emphasis.
+  const prompt = `Speak only the words after SCRIPT, exactly as written. Use native Cambodian Khmer for Khmer text and pronounce phonetic Khmer spellings as written. Do not translate, add words, or speak these directions. Let the meaning shape the tone: questions sound curious, concern sounds serious, and joyful lines sound warmer; keep it natural and restrained. Pronounce every syllable and word ending clearly. ${delivery}\nDelivery: ${style.replace(/\s+/g, ' ').slice(0, 1000)}\nSCRIPT:\n${text}`;
   const response = await fetch('https://openrouter.ai/api/v1/audio/speech', {
-    method: 'POST', signal: AbortSignal.timeout(50000),
+    method: 'POST', signal: AbortSignal.timeout(120000),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model, input: text, instructions, voice: voiceName, response_format: 'pcm' }),
+    // Gemini accepts delivery directions in its input prompt. Do not send
+    // OpenAI-only instructions parameters to the Google provider.
+    body: JSON.stringify({ model, input: prompt, voice: voiceName, response_format: 'pcm' }),
   });
   if (!response.ok) {
     const message = await response.text().catch(() => 'Provider error');

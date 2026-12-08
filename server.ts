@@ -12,7 +12,6 @@ import runScheduledHandler from "./api/telegram/run-scheduled.js";
 import telegramWebhookHandler from "./api/telegram/webhook.js";
 import telegramDeliverHandler from "./api/telegram/deliver.js";
 import aiHandler from "./api/ai.js";
-import musicHandler from "./api/music.js";
 import publishPhotoHandler from "./api/tiktok/publish-photo.js";
 import configCheckHandler from "./api/config/check.js";
 import mediaProxyHandler from "./api/mediaProxy.js";
@@ -145,7 +144,6 @@ async function startServer() {
     await runScheduledHandler(req, res);
   });
   app.all("/api/ai", async (req, res) => { await aiHandler(req, res); });
-  app.all("/api/music", async (req, res) => { await musicHandler(req, res); });
 
   const getRedirectUri = (req: express.Request) => {
     // Priority 1: Manual override from secrets

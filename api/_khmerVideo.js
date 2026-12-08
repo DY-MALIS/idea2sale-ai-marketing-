@@ -1,5 +1,6 @@
 import { generateOpenRouterImage, startOpenRouterVideo } from './_openrouter.js';
 import { expandGeneratedKhmerNarration, generateKhmerSpeech, shortenGeneratedKhmerNarration } from './_khmerNarration.js';
+import { narrationEmotionDirection } from '../shared/voiceDelivery.js';
 import { trimVideoNarrationSilence } from './_videoNarrationTiming.js';
 import {
   assertVideoGenerationWithinBudget,
@@ -15,6 +16,7 @@ import { foodPreparationGuidance } from '../shared/foodCreativeGuidance.js';
 
 const MIN_KHMER_CLIP_DURATION = 4;
 const MAX_KHMER_CLIP_DURATION = 8;
+const minimumSpokenDuration = (clipDuration) => clipDuration - 1;
 const VIDEO_START_DEADLINE_MS = 275_000;
 const VIDEO_SUBMISSION_RESERVE_MS = 90_000;
 const VIDEO_PREPARATION_MAX_MS = 180_000;
@@ -38,7 +40,13 @@ const finishPreparationBefore = async (preparation, timeoutMs) => {
 };
 // Generated lettering is not a reliable way to render Khmer. This path is
 // shared by scheduled and interactive clips and bypasses ai.js's visual prompt.
-const visualPrompt = (prompt = '') => `${prompt}${foodPreparationGuidance(prompt, 'video')}\nVISUAL TEXT RULE: Do not generate readable text, invented letters, subtitles or captions anywhere. Show computer and phone screens as clean icon-based interfaces, charts and colored blocks without text; show documents, labels and signs as blank surfaces. Never paint the spoken transcript into the scene. Preserve an existing supplied logo without inventing or changing its lettering. Exact text must be added separately with a real font renderer.\nPHOTOREALISM: Film this like a real camera shot on location -- never an illustration, cartoon, 3D render, or plastic/synthetic-looking AI image. Use natural realistic lighting, true-to-life shadows and authentic material texture. Keep the entire frame in crisp, high-detail sharp focus -- no blur, haze, softness, or low-resolution artifacts anywhere. Render every subject, object and action named above exactly as described; the background and any visible props must genuinely belong to that scene and relate naturally to it -- never a generic, empty, or mismatched backdrop.`;
+const visualPrompt = (prompt = '') => {
+  const illustrated = /3D cartoon|flat vector illustration|illustrated look|បែបតុក្កតា 3D|បែបគំនូរវិចិត្រ/iu.test(prompt);
+  const rendering = illustrated
+    ? 'SELECTED ILLUSTRATED STYLE: Keep the exact requested illustration or 3D cartoon look throughout the presenter image and moving video. Use coherent characters, expressive faces, crisp detail, stable colors and believable motion within that style. Never switch to a photoreal person.'
+    : 'PHOTOREALISM: Film this like a real camera shot on location -- never an illustration, cartoon, 3D render, or plastic/synthetic-looking AI image. Use natural realistic lighting, true-to-life shadows and authentic material texture.';
+  return `${prompt}${foodPreparationGuidance(prompt, 'video')}\nVISUAL TEXT RULE: Do not generate readable text, invented letters, subtitles or captions anywhere. Show computer and phone screens as clean icon-based interfaces, charts and colored blocks without text; show documents, labels and signs as blank surfaces. Never paint the spoken transcript into the scene. Preserve an existing supplied logo without inventing or changing its lettering. Exact text must be added separately with a real font renderer.\n${rendering} Keep the entire frame in crisp, high-detail sharp focus -- no blur, haze, softness, or low-resolution artifacts anywhere. Render every subject, object and action named above exactly as described; the background and any visible props must genuinely belong to that scene and relate naturally to it -- never a generic, empty, or mismatched backdrop. ${/(?:wearing|with|add|include)\s+(?:a\s+)?(?:hat|headwear)|ពាក់មួក/iu.test(prompt) ? '' : 'Every visible person has natural, uncovered hair appropriate to the scene. Do not add costume accessories to signal Cambodian identity.'}`;
+};
 
 const textOnlyPresenterRequest = ({ speech, duration, aspectRatio }) => ({
   model: KHMER_VIDEO_MODEL,
@@ -69,6 +77,7 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
   generateAudio,
   allowScriptShortening = false,
   allowImageFallback = false,
+  matchStandaloneVoice = false,
   // An ImageKit URL of a real product photo (from the business's saved
   // profile gallery) the presenter should hold/showcase alongside their own
   // identity -- see the PRODUCT REFERENCE block built below.
@@ -78,6 +87,12 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
   creditChecked = false,
 } = {}) => {
   const preparationStartedAt = Date.now();
+  const selectedGender = item.voiceGender === 'Male' ? 'Male' : 'Female';
+  const selectedPresenter = selectedGender === 'Male' ? 'adult Cambodian man' : 'adult Cambodian woman';
+  speech = {
+    ...speech,
+    motionPrompt: `CAST AND VOICE LOCK: The only visible speaker is an ${selectedPresenter}. The supplied narration has a matching ${selectedGender.toLowerCase()} voice; face, body, lips and voice must agree. If a user reference photo depicts a person of another gender, use it for the product or setting only, never as the speaking face. ${speech.motionPrompt || ''}`,
+  };
   const hasKhmerSpeech = speech.mode !== 'silent';
   assertVideoGenerationWithinBudget({
     duration,
@@ -125,10 +140,15 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
   }
   const speechOptions = {
     input: spokenScript,
-    voice: item.voiceGender || 'Female',
-    performanceStyle: speech.performanceStyle || item.performanceStyle || '',
+    voice: selectedGender,
+    performanceStyle: speech.performanceStyle || item.performanceStyle || narrationEmotionDirection(spokenScript),
+    ...(item.deliveryStyle === 'news' ? { deliveryStyle: 'news' } : {}),
     context: item.prompt || speech.prompt || '',
     targetDuration: duration,
+    ...(matchStandaloneVoice ? {
+      requireVerifiedLanguage: true,
+      voiceNameOverride: selectedGender === 'Male' ? 'Charon' : 'Aoede',
+    } : {}),
   };
 
   let audio = await trimVideoNarrationSilence(await generateKhmerSpeech(speechOptions));
@@ -139,37 +159,10 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     measuredDuration = Number(audio.duration || uploadedNarration.duration);
   }
 
-  // Content-plan and scanner scripts are AI-authored. If the first read ends
-  // well before an 8-second clip, try one fuller script before paying for the
-  // video. Never rewrite manually supplied narration or replace a usable read
-  // with a second take that is too long or no fuller than the first.
-  if (allowScriptShortening && duration === 8 && measuredDuration > 0 && measuredDuration < 5.8
-    && Date.now() - preparationStartedAt < 90_000) {
-    try {
-      const expandedScript = await expandGeneratedKhmerNarration(spokenScript, item.businessName, measuredDuration);
-      if (expandedScript && expandedScript !== spokenScript) {
-        const expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
-        let expandedDuration = Number(expandedAudio.duration);
-        let expandedUpload;
-        if (!(expandedDuration > 0) || expandedDuration <= MAX_KHMER_CLIP_DURATION) {
-          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
-          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
-        }
-        if (expandedDuration > measuredDuration + 0.5 && expandedDuration <= MAX_KHMER_CLIP_DURATION) {
-          spokenScript = expandedScript;
-          speechOptions.input = expandedScript;
-          audio = expandedAudio;
-          uploadedNarration = expandedUpload;
-          measuredDuration = expandedDuration;
-        }
-      }
-    } catch (error) {
-      console.warn('Could not expand short content-plan narration; keeping the verified original:', error?.message || error);
-    }
-  }
-
-  if (measuredDuration > MAX_KHMER_CLIP_DURATION && allowScriptShortening && !scriptShortened) {
-    spokenScript = await shortenGeneratedKhmerNarration(spokenScript, item.businessName, 45);
+  if (measuredDuration > duration && allowScriptShortening && !scriptShortened) {
+    spokenScript = duration === 8
+      ? await shortenGeneratedKhmerNarration(spokenScript, item.businessName, 80)
+      : await shortenGeneratedKhmerNarration(spokenScript, item.businessName, Math.floor(duration * 9), duration);
     speechOptions.input = spokenScript;
     audio = await trimVideoNarrationSilence(await generateKhmerSpeech(speechOptions));
     measuredDuration = Number(audio.duration);
@@ -185,17 +178,20 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
   // exceeds the hard budget, retry the same script once with a measured,
   // pitch-preserving neural speech-rate increase before any paid image/video
   // preparation starts.
+  if (measuredDuration > duration && duration < MAX_KHMER_CLIP_DURATION) {
+    throw new Error(`The narration is ${measuredDuration.toFixed(1)} seconds, longer than the selected ${duration}-second video. Shorten the spoken script and try again; no paid video job was started.`);
+  }
   if (measuredDuration > MAX_KHMER_CLIP_DURATION) {
+    if (matchStandaloneVoice) {
+      throw new Error('The clear narration is longer than the 8-second video. Shorten the spoken script and try again; no paid video job was started.');
+    }
     if ([...spokenScript].some((character) =>
       (/\p{L}/u.test(character) && !/\p{Script=Khmer}/u.test(character)) || /\p{N}/u.test(character))) {
       throw new Error('The mixed-script narration is longer than the 8-second video. Shorten the text and try again.');
     }
-    const currentRateFactor = /edge-/i.test(String(audio.provider || audio.model || '')) ? 1.04 : 1;
-    const requiredRatePercent = Math.max(14,
-      Math.ceil(((currentRateFactor * measuredDuration) / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 2);
-    if (requiredRatePercent > 20) {
-      throw new Error('Khmer narration is too long for a clear 8-second video. Shorten the spoken text and try again.');
-    }
+    const currentRateFactor = /edge-/i.test(String(audio.provider || audio.model || '')) ? 1.12 : 1;
+    const requiredRatePercent = Math.min(35, Math.max(14,
+      Math.ceil(((currentRateFactor * measuredDuration) / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 2));
     audio = await trimVideoNarrationSilence(await generateKhmerSpeech({
       ...speechOptions,
       forceEdge: true,
@@ -203,6 +199,61 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     }));
     uploadedNarration = await uploadMediaDataUrl({ mediaDataUrl: audio.audioUrl, mediaType: 'audio' });
     measuredDuration = Number(audio.duration || uploadedNarration.duration);
+  }
+
+  // Measure the real, silence-trimmed waveform. Character counts alone let
+  // the example Telegram video speak for only about five of its eight seconds.
+  // AI-written scripts may be revised twice before any paid video submission;
+  // manually entered words are left exactly as supplied.
+  if (allowScriptShortening) {
+    for (let attempt = 0; attempt < 2 && measuredDuration > 0
+      && measuredDuration < minimumSpokenDuration(duration)
+      && Date.now() - preparationStartedAt < 145_000; attempt += 1) {
+      try {
+        const expandedScript = await expandGeneratedKhmerNarration(
+          spokenScript, item.businessName, measuredDuration, duration,
+        );
+        if (!expandedScript || expandedScript === spokenScript) break;
+        let expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
+        let expandedDuration = Number(expandedAudio.duration);
+        let expandedUpload;
+        if (!(expandedDuration > 0) || expandedDuration <= MAX_KHMER_CLIP_DURATION) {
+          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
+          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
+        }
+        // A slightly long read can keep all its words with a measured faster
+        // Edge take. The final acceptance still requires a natural seven-second
+        // read, so an excessively sped-up take is never forced into the result.
+        if (!matchStandaloneVoice && expandedDuration > MAX_KHMER_CLIP_DURATION && expandedDuration <= 10.5
+          && Date.now() - preparationStartedAt < 150_000) {
+          const rate = Math.min(35, Math.max(14,
+            Math.ceil((expandedDuration / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 3));
+          expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({
+            ...speechOptions, input: expandedScript, forceEdge: true, edgeRate: `+${rate}%`,
+          }));
+          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
+          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
+        }
+        if (expandedDuration > measuredDuration + 0.2 && expandedDuration <= duration) {
+          spokenScript = expandedScript;
+          speechOptions.input = expandedScript;
+          audio = expandedAudio;
+          uploadedNarration = expandedUpload;
+          measuredDuration = expandedDuration;
+        } else {
+          break;
+        }
+      } catch (error) {
+        console.warn('Could not expand short generated narration:', error?.message || error);
+        break;
+      }
+    }
+    if (measuredDuration > 0 && measuredDuration < minimumSpokenDuration(duration)) {
+      throw new Error(`The generated narration does not fill this ${duration}-second video. Add a fuller spoken script and try again; no paid video job was started.`);
+    }
+  }
+  if (!allowScriptShortening && measuredDuration > 0 && measuredDuration < minimumSpokenDuration(duration)) {
+    throw new Error(`The narration only lasts ${measuredDuration.toFixed(1)} seconds in a ${duration}-second video. Add more spoken words or select a shorter video; no paid video job was started.`);
   }
 
   const narrationAudio = { ...uploadedNarration, duration: measuredDuration };
@@ -268,18 +319,22 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     extraReferenceUrls.push(url);
   }
   const userReferenceBlock = extraReferenceUrls.length
-    ? ` USER IMAGE REFERENCES: Reference image 1 is the starting presenter. Reference images 2 through ${extraReferenceUrls.length + 1} are additional user-selected photos. Include the distinct subjects from every selected photo naturally in this single continuous shot, preserving recognizable products, colors and setting details. Do not ignore any selected photo.`
+    ? ` USER IMAGE REFERENCES: Reference image 1 supplies the starting composition and, when its person matches the selected speaker gender, the presenter identity; otherwise use its product and setting only. Reference images 2 through ${extraReferenceUrls.length + 1} are additional user-selected photos. Include the distinct subjects from every selected photo naturally in this single continuous shot, preserving recognizable products, colors and setting details. Do not ignore any selected photo.`
     : '';
   const productReferenceBlock = normalizedProductImageUrl
-    ? ` PRODUCT REFERENCE: Reference image 1 shows the presenter's exact identity -- face, body and clothing must match it precisely. Reference image ${extraReferenceUrls.length + 2} shows a real product photo: reproduce this exact product's packaging, label text, logo, color and shape unchanged and legible, held naturally in the presenter's hand or set on a nearby surface as part of a natural showcase gesture. Work it into the existing hand gestures -- lift it into view, turn it to show the label, or gesture toward it at least once during the narration. Never invent a different product or redesign its packaging. The background and setting must suit this specific product naturally (a fitting clean surface or environment for it, e.g. a vanity/counter for skincare or a cafe table for a drink) rather than a generic or unrelated backdrop.`
+    ? ` PRODUCT REFERENCE: Reference image 1 shows the presenter identity when its person matches the selected speaker gender; otherwise use it for product and setting only. Reference image ${extraReferenceUrls.length + 2} shows a real product photo: reproduce this exact product's packaging, label text, logo, color and shape unchanged and legible, held naturally in the presenter's hand or set on a nearby surface as part of a natural showcase gesture. Work it into the existing hand gestures -- lift it into view, turn it to show the label, or gesture toward it at least once during the narration. Never invent a different product or redesign its packaging. The background and setting must suit this specific product naturally (a fitting clean surface or environment for it, e.g. a vanity/counter for skincare or a cafe table for a drink) rather than a generic or unrelated backdrop.`
     : '';
   const exactKhmerTranscript = String(narrationAudio.spokenText || spokenScript || '').trim();
+  const speechLanguageDirection = /[A-Za-z]/u.test(exactKhmerTranscript)
+    ? 'The only speech and mouth movement follows the supplied bilingual Khmer and English audio waveform. Do not add, omit, translate, or paraphrase either language.'
+    : 'Never infer, invent, speak, or visibly articulate any English word. The only speech and mouth movement is Cambodian Khmer from the supplied audio waveform.';
+  const transcriptLabel = /[A-Za-z]/u.test(exactKhmerTranscript) ? 'BILINGUAL' : 'KHMER';
   const videoRequest = {
     // Mini retains image/audio reference support while keeping an 8-second
     // Khmer presenter video (including avatar + narration reserve) under $0.80.
     model: KHMER_VIDEO_MODEL,
     khmerSpeech: true,
-    prompt: `${visualPrompt(speech.prompt)}\n${speech.motionPrompt}${userReferenceBlock}${productReferenceBlock}\nLANGUAGE LOCK: The English wording in these production directions describes visuals only. Never infer, invent, speak, or visibly articulate any English word. The only speech and mouth movement is Cambodian Khmer from the supplied audio waveform. KHMER PHONEME TRANSCRIPT (exact, never translate or paraphrase): ${JSON.stringify(exactKhmerTranscript)}. AUDIO MASTER CLOCK: ${narrationAudio.duration.toFixed(2)} seconds inside a ${fittedDuration}-second clip. The supplied waveform is authoritative: start the matching visible mouth shape on every Khmer phoneme and stop precisely on the last phoneme. ZERO-LATENCY LIP SYNC: each mouth shape must open or close on the exact same frame as its matching phoneme's sound, never one or more frames after it. A mouth that is still closed, still opening, or still mid-transition after its phoneme is already audible is a failure. Do not let the lips lag, trail, drift behind, catch up to, or echo the audio at any point in the clip -- re-anchor to the waveform every phoneme rather than letting a small delay accumulate over the clip. Speech, lips, jaw, tongue and cheeks remain synchronized frame by frame at natural 1x. Do not use generic talking-mouth animation. Keep the lips closed before the first phoneme. HARD MOUTH STOP: by ${narrationAudio.duration.toFixed(2)} seconds the speaker finishes the final phoneme, closes their mouth, and stays silent for the rest of the clip. Keep the head mostly forward and stable. Body and hand reactions move continuously at crisp natural real-world energy without motion blur, flowing from one gesture into the next with no held pose or freeze. After speech, keep moving with natural task action at a normal pace until the full clip ends. Never freeze, stretch, ease or slow any movement.`,
+    prompt: `${visualPrompt(speech.prompt)}\n${speech.motionPrompt}${userReferenceBlock}${productReferenceBlock}\nSHORT-FORM PACING: Begin speaking and acting within the first half-second. In the opening third, make one clear gesture or start the task; in the middle third, demonstrate one real step at normal human speed; in the final third, reveal the product or result while finishing the spoken line. Let each action complete before the next. Use quick, motivated camera reframing; no slow push-ins, looping gestures, lingering setup, static posing or empty ending time.\nLANGUAGE LOCK: The English wording in these production directions describes visuals only. ${speechLanguageDirection} ${transcriptLabel} PHONEME TRANSCRIPT (exact, never translate or paraphrase): ${JSON.stringify(exactKhmerTranscript)}. AUDIO MASTER CLOCK: ${narrationAudio.duration.toFixed(2)} seconds inside a ${fittedDuration}-second clip. The supplied waveform is authoritative: start the matching visible mouth shape on every phoneme and stop precisely on the last phoneme. ZERO-LATENCY LIP SYNC: each mouth shape must open or close on the exact same frame as its matching phoneme's sound, never one or more frames after it. A mouth that is still closed, still opening, or still mid-transition after its phoneme is already audible is a failure. Do not let the lips lag, trail, drift behind, catch up to, or echo the audio at any point in the clip -- re-anchor to the waveform every phoneme rather than letting a small delay accumulate over the clip. Speech, lips, jaw, tongue and cheeks remain synchronized frame by frame at natural 1x. Do not use generic talking-mouth animation. Keep the lips closed before the first phoneme. HARD MOUTH STOP: by ${narrationAudio.duration.toFixed(2)} seconds the speaker finishes the final phoneme, closes their mouth, and stays silent for the rest of the clip. Allow small natural head turns, gaze shifts and facial reactions while keeping the speaking mouth visible. Use crisp, natural body language with two or three gestures tied to the spoken meaning; let hands settle briefly between actions while the face stays engaged. After speech, finish the relevant task or reveal the product at a normal pace. Avoid filler gestures, frozen poses and slow motion.`,
     duration: fittedDuration,
     aspectRatio,
     referenceUrls: [avatarReferenceUrl, ...extraReferenceUrls, ...(normalizedProductImageUrl ? [normalizedProductImageUrl] : [])],

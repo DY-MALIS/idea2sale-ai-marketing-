@@ -17,7 +17,7 @@ vi.mock('../api/_imagekitUpload.js', () => ({
   },
 }));
 
-import handler from '../api/music.js';
+import handler from '../api/_music.js';
 
 const response = () => ({
   code: 200, body: null, headers: {},
@@ -53,7 +53,7 @@ describe('AI song API through OpenRouter', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const res = response();
-    await handler(request('start', { prompt: 'Sad Khmer pop song', lyrics: '[Verse]\nHello world' }), res);
+    await handler(request('musicStart', { prompt: 'Sad Khmer pop song', lyrics: '[Verse]\nHello world' }), res);
     expect(res.code).toBe(200);
     expect(res.body).toEqual({ status: 'COMPLETED', audioUrl: 'https://media.example/song.mp3' });
     expect(state.uploaded.mediaDataUrl).toBe(`data:audio/mpeg;base64,${audio}`);
@@ -69,14 +69,14 @@ describe('AI song API through OpenRouter', () => {
     vi.stubGlobal('fetch', fetchMock);
     delete process.env.OPEN_ROUTER_API_KEY;
     const missingKey = response();
-    await handler(request('start', { prompt: 'Happy Khmer pop song' }), missingKey);
+    await handler(request('musicStart', { prompt: 'Happy Khmer pop song' }), missingKey);
     expect(missingKey.code).toBe(503);
     expect(missingKey.body.error).toContain('OPEN_ROUTER_API_KEY');
 
     process.env.OPEN_ROUTER_API_KEY = 'test-key';
     state.allowed = false;
     const limited = response();
-    await handler(request('start', { prompt: 'Happy Khmer pop song' }), limited);
+    await handler(request('musicStart', { prompt: 'Happy Khmer pop song' }), limited);
     expect(limited.code).toBe(429);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -85,14 +85,14 @@ describe('AI song API through OpenRouter', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 402 }));
     const credits = response();
-    await handler(request('start', { prompt: 'Happy Khmer pop song' }), credits);
+    await handler(request('musicStart', { prompt: 'Happy Khmer pop song' }), credits);
     expect(credits.code).toBe(502);
     expect(credits.body.error).toContain('credits');
     expect(state.uploaded).toBeNull();
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamReply(['data: {"choices":[]}\n\n'])));
     const incomplete = response();
-    await handler(request('start', { prompt: 'Happy Khmer pop song' }), incomplete);
+    await handler(request('musicStart', { prompt: 'Happy Khmer pop song' }), incomplete);
     expect(incomplete.code).toBe(502);
     expect(state.uploaded).toBeNull();
     vi.restoreAllMocks();
