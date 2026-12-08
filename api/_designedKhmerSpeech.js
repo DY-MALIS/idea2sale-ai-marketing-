@@ -9,7 +9,7 @@ const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 
 export const isDesignedKhmerSpeechConfigured = () => Boolean(String(process.env.GEMINI_API_KEY || '').trim());
 
-export async function generateDesignedKhmerSpeech({ input, voice = 'Female', performanceStyle = '' }) {
+export async function generateDesignedKhmerSpeech({ input, voice = 'Female', performanceStyle = '', deliveryStyle = 'conversational' }) {
   const key = String(process.env.GEMINI_API_KEY || '').trim();
   if (!key) throw new Error('Gemini voice design key is not configured.');
   const text = String(input || '').trim();
@@ -19,7 +19,13 @@ export async function generateDesignedKhmerSpeech({ input, voice = 'Female', per
     ? (process.env.GEMINI_KHMER_MALE_VOICE_ID || DEFAULT_MALE_VOICE)
     : (process.env.GEMINI_KHMER_FEMALE_VOICE_ID || DEFAULT_FEMALE_VOICE);
   if (!/^voice_[A-Za-z0-9_-]+$/.test(voiceId)) throw new Error('Invalid Gemini Khmer voice ID.');
-  const style = String(performanceStyle || '').trim().slice(0, 160);
+  // Speech metadata has a short style budget. Put the selected creative style
+  // before the default direction so a customer's requested delivery survives.
+  const selectedStyle = String(performanceStyle || '').replace(/\s+/g, ' ').trim().slice(0, 82);
+  const baseStyle = deliveryStyle === 'news'
+    ? 'Clear Cambodian Khmer news delivery; composed, flowing, natural emphasis.'
+    : 'Clear Cambodian Khmer; lively human rhythm, brisk pace, brief clause pauses.';
+  const style = [selectedStyle, baseStyle].filter(Boolean).join(' ').slice(0, 160);
   const part = { type: 'text', text, ...(style ? { annotations: [{ type: 'speech_metadata', style }] } : {}) };
   const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',

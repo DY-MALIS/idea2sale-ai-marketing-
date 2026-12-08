@@ -38,4 +38,23 @@ describe('designed Cambodian Khmer speech', () => {
     await expect(generateDesignedKhmerSpeech({ input: 'សួស្តី' })).rejects.toThrow('not configured');
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('keeps the selected performance style and gender in the short speech metadata', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'test-key');
+    const wav = oneSecondWav();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: wav.toString('base64') }] }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await generateDesignedKhmerSpeech({
+      input: 'សួស្តី', voice: 'Male',
+      performanceStyle: 'Warm and curious storytelling with playful emphasis.',
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.generation_config.speech_config[0].voice).toBe('voice_4ofizypr4id3');
+    const style = body.input[0].content[0].annotations[0].style;
+    expect(style).toContain('Warm and curious storytelling');
+    expect(style).toContain('brisk pace');
+    expect(style.length).toBeLessThanOrEqual(160);
+  });
 });
