@@ -13,5 +13,6 @@ coverage/
 scratchpad/
 scratch_test_*.mjs
 artifacts/
+tmp/
 dev-server.pid
 tests/api/telegram/image.png

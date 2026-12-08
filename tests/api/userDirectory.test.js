@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ admin: false, writes: [], validToken: true }));
+const state = vi.hoisted(() => ({ admin: false, legacyUser: false, writes: [], validToken: true }));
 
 vi.mock('../../api/_firebaseAdmin.js', () => ({
   default: {
@@ -18,8 +18,9 @@ vi.mock('../../api/_firebaseAdmin.js', () => ({
   initFirebaseAdmin: () => ({
     collection: (name) => ({ doc: (uid) => ({ name, uid }) }),
     runTransaction: async (callback) => callback({
-      get: async () => ({ exists: state.admin }),
+      get: async (ref) => ({ exists: ref.name === 'admins' ? state.admin : state.legacyUser }),
       set: (ref, data, options) => state.writes.push({ ref, data, options }),
+      delete: (ref) => state.writes.push({ ref, deleted: true }),
     }),
   }),
 }));
@@ -30,7 +31,7 @@ const response = () => ({ code: 200, body: null, status(code) { this.code = code
 const request = (authorization) => ({ headers: { authorization } });
 
 describe('Firestore user directory', () => {
-  beforeEach(() => { state.admin = false; state.validToken = true; state.writes = []; });
+  beforeEach(() => { state.admin = false; state.legacyUser = false; state.validToken = true; state.writes = []; });
 
   it('mirrors a signed-in regular account only into users', async () => {
     const res = response();
@@ -41,12 +42,16 @@ describe('Firestore user directory', () => {
     expect(state.writes[0].data).toMatchObject({ uid: 'account-1', email: 'user@example.com' });
   });
 
-  it('does not add an admin to users', async () => {
+  it('refreshes an admin record and removes a stale regular-user record', async () => {
     state.admin = true;
+    state.legacyUser = true;
     const res = response();
     await syncUserDirectory(request('Bearer valid-token'), res);
     expect(res.body).toEqual({ role: 'admin' });
-    expect(state.writes).toHaveLength(0);
+    expect(state.writes).toEqual([
+      expect.objectContaining({ ref: { name: 'admins', uid: 'account-1' }, data: expect.objectContaining({ email: 'user@example.com' }) }),
+      { ref: { name: 'users', uid: 'account-1' }, deleted: true },
+    ]);
   });
 
   it('rejects missing or invalid sign-in tokens', async () => {

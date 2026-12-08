@@ -37,15 +37,15 @@ describe('applyPosterTextOverlay', () => {
     expect(g).toBeGreaterThan(90);
     expect(g).toBeLessThan(160);
     expect(b).toBeLessThan(60);
-  }, 15_000); // Sharp font rendering can exceed Vitest's 5s default under full-suite load.
+  }, 30_000); // Sharp font rendering can exceed 15s under full-suite load.
 
-  it('frames the photo above a separate text panel', async () => {
+  it('keeps the photo full bleed with shading behind the text', async () => {
     const base = await solidImageDataUrl(400, 400, { r: 200, g: 200, b: 200 });
     const result = await applyPosterTextOverlay(base, 'A short headline about the product', '');
     const raw = await decode(result);
     expect(pixelAt(raw, 5, 5)[0]).toBeLessThan(50);
     expect(pixelAt(raw, 200, 100)[0]).toBeGreaterThan(180);
-    expect(pixelAt(raw, 200, 380)[0]).toBeLessThan(50);
+    expect(pixelAt(raw, 200, 380)[0]).toBeLessThan(120);
   });
 
   it('renders Khmer headline and CTA with the bundled Khmer font', async () => {
@@ -54,7 +54,7 @@ describe('applyPosterTextOverlay', () => {
     expect(result).not.toBe(base);
     const raw = await decode(result);
     const brightTextPixels = [];
-    for (let y = 565; y < 720; y += 1) {
+    for (let y = 80; y < 300; y += 1) {
       for (let x = 30; x < 550; x += 1) {
         const [r, g, b] = pixelAt(raw, x, y);
         if (r > 220 && g > 220 && b > 220) brightTextPixels.push(1);

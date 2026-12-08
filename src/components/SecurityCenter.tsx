@@ -410,6 +410,7 @@ const fetchAdminData = async (collectionName?: string, cursor?: string) => {
 
 const AdminDataExplorerPanel: React.FC = () => {
   const { isAdmin, checking } = useIsAdmin();
+  const requestId = useRef(0);
   const [collections, setCollections] = useState<AppCollectionSummary[]>([]);
   const [selected, setSelected] = useState('users');
   const [rows, setRows] = useState<AppDataRow[]>([]);
@@ -439,17 +440,19 @@ const AdminDataExplorerPanel: React.FC = () => {
   }, [checking, isAdmin]);
 
   const openCollection = async (name: string, cursor?: string) => {
+    const currentRequest = ++requestId.current;
     setLoadingRows(true);
     setError('');
     try {
       const page = await fetchAdminData(name, cursor);
+      if (currentRequest !== requestId.current) return;
       setSelected(name);
       setRows((current) => cursor ? [...current, ...(page.rows || [])] : (page.rows || []));
       setNextCursor(page.nextCursor || null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not load app data.');
+      if (currentRequest === requestId.current) setError(caught instanceof Error ? caught.message : 'Could not load app data.');
     } finally {
-      setLoadingRows(false);
+      if (currentRequest === requestId.current) setLoadingRows(false);
     }
   };
 

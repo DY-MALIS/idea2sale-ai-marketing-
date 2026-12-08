@@ -10,7 +10,7 @@ interface ImageReadOptions {
   onError?: (file: File, error: Error) => void;
 }
 
-const optimizedImageDataUrl = async (file: File, options: ImageReadOptions): Promise<string> => {
+export const optimizedImageDataUrl = async (file: File, options: ImageReadOptions): Promise<string> => {
   const sourceUrl = URL.createObjectURL(file);
   try {
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {

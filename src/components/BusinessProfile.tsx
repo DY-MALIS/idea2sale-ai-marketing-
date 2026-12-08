@@ -11,7 +11,6 @@ import { recordAuditEvent } from '../lib/auditClient';
 import { withUploadTimeout } from '../lib/withUploadTimeout';
 import { notifyBusinessProfileUpdated } from '../lib/businessBranding';
 import { channelUsernameFromProfile } from '../../shared/telegramDestination.js';
-import { knowledgeForSavedLinks } from '../../shared/businessKnowledgeSources.js';
 
 const DEMO_STORAGE_KEY = 'demo_business_profile';
 const LOGO_MAX_DIMENSION = 256;
@@ -104,6 +103,13 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
   const [businessName, setBusinessName] = useState('');
   const [savedBusinessName, setSavedBusinessName] = useState('');
   const [businessDescription, setBusinessDescription] = useState('');
+  const [businessCategory, setBusinessCategory] = useState('');
+  const [targetLocation, setTargetLocation] = useState('');
+  const [targetAudience, setTargetAudience] = useState('');
+  const [keyOffer, setKeyOffer] = useState('');
+  const [brandVoice, setBrandVoice] = useState('');
+  const [businessGoal, setBusinessGoal] = useState('');
+  const [preferredCallToAction, setPreferredCallToAction] = useState('');
   const [logoDataUrl, setLogoDataUrl] = useState('');
   const [directory, setDirectory] = useState<BusinessDirectoryEntry[]>([]);
   const [productImages, setProductImages] = useState<BusinessProductImage[]>([]);
@@ -147,7 +153,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
     let cancelled = false;
     const load = async () => {
       setLoading(true);
-      setBusinessName(''); setBusinessDescription(''); setLogoDataUrl(''); setDirectory([]); setProductImages([]);
+      setBusinessName(''); setBusinessDescription(''); setBusinessCategory(''); setTargetLocation(''); setTargetAudience(''); setKeyOffer(''); setBrandVoice(''); setBusinessGoal(''); setPreferredCallToAction(''); setLogoDataUrl(''); setDirectory([]); setProductImages([]);
       setSavedBusinessName('');
       setTelegramBotToken(''); setTelegramChatId(''); setTelegramChannelUrl('');
       setSavedTelegramBotToken('');
@@ -161,6 +167,13 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
           if (cancelled) return;
           setBusinessName(local.businessName);
           setBusinessDescription(local.businessDescription || '');
+          setBusinessCategory(local.businessCategory || '');
+          setTargetLocation(local.targetLocation || '');
+          setTargetAudience(local.targetAudience || '');
+          setKeyOffer(local.keyOffer || '');
+          setBrandVoice(local.brandVoice || '');
+          setBusinessGoal(local.businessGoal || '');
+          setPreferredCallToAction(local.preferredCallToAction || '');
           setLogoDataUrl(local.logoDataUrl);
           setDirectory(local.directory || []);
           setProductImages(local.productImages || []);
@@ -192,6 +205,13 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
             setBusinessName(data.businessName || '');
             setSavedBusinessName(data.businessName || '');
             setBusinessDescription(data.businessDescription || '');
+            setBusinessCategory(data.businessCategory || '');
+            setTargetLocation(data.targetLocation || '');
+            setTargetAudience(data.targetAudience || '');
+            setKeyOffer(data.keyOffer || '');
+            setBrandVoice(data.brandVoice || '');
+            setBusinessGoal(data.businessGoal || '');
+            setPreferredCallToAction(data.preferredCallToAction || '');
             setLogoDataUrl(data.logoDataUrl || '');
             setDirectory(data.directory || []);
             setProductImages(Array.isArray(data.productImages) ? data.productImages : []);
@@ -433,10 +453,9 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
       const knowledgeBase = String(data.businessKnowledgeBase || '');
       const updatedAt = Date.now();
       setBusinessKnowledgeBase(knowledgeBase);
-      const readableSources = Array.isArray(data.sources) ? data.sources.filter((url: unknown) => typeof url === 'string' && links.includes(url)) : [];
-      setBusinessKnowledgeBaseSources(readableSources);
+      setBusinessKnowledgeBaseSources(links);
       setBusinessKnowledgeBaseUpdatedAt(updatedAt);
-      const persisted = { businessKnowledgeBase: knowledgeBase, businessKnowledgeBaseSources: readableSources, businessKnowledgeBaseUpdatedAt: updatedAt };
+      const persisted = { businessKnowledgeBase: knowledgeBase, businessKnowledgeBaseSources: links, businessKnowledgeBaseUpdatedAt: updatedAt };
       if (isDemoMode || !user) {
         localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify({ ...getLocalProfile(), ...persisted }));
       } else {
@@ -509,18 +528,24 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
     setSaving(true);
     setError(null);
     setSaved(false);
-    const savedLinks = [siteUrl, pageUrl, linkedInPageUrl].filter(Boolean);
-    const knowledgeState = knowledgeForSavedLinks(businessKnowledgeBase, businessKnowledgeBaseSources, savedLinks);
     const profile: BusinessProfileData = {
       businessName: editedBusinessName.trim(),
       businessDescription: businessDescription.trim().slice(0, 1000),
+      businessCategory: businessCategory.trim().slice(0, 200),
+      targetLocation: targetLocation.trim().slice(0, 200),
+      targetAudience: targetAudience.trim().slice(0, 400),
+      keyOffer: keyOffer.trim().slice(0, 500),
+      brandVoice: brandVoice.trim().slice(0, 300),
+      businessGoal: businessGoal.trim().slice(0, 400),
+      preferredCallToAction: preferredCallToAction.trim().slice(0, 300),
       businessDocumentKnowledge: businessDocumentKnowledge.slice(0, 4000),
       // Carried through from current state (set by extraction, or by a
       // prior automatic link refresh) so a normal Save Profile never wipes
       // them out -- the demo-mode branch below replaces the whole stored
       // object rather than merging it.
-      ...knowledgeState,
-      businessKnowledgeBaseUpdatedAt: knowledgeState.businessKnowledgeBase ? businessKnowledgeBaseUpdatedAt : 0,
+      businessKnowledgeBase,
+      businessKnowledgeBaseSources,
+      businessKnowledgeBaseUpdatedAt,
       logoDataUrl,
       directory: directory.map((entry) => ({ ...entry, name: entry.name.trim() })),
       productImages: productImages.map((image) => ({ ...image, label: image.label.trim().slice(0, 60) })),
@@ -571,7 +596,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
         }
         const stored = confirmed.data() as Partial<BusinessProfileData> | undefined;
         const fieldsToConfirm: (keyof BusinessProfileData)[] = [
-          'businessName', 'businessDescription', 'businessDocumentKnowledge',
+          'businessName', 'businessDescription', 'businessCategory', 'targetLocation', 'targetAudience', 'keyOffer', 'brandVoice', 'businessGoal', 'preferredCallToAction', 'businessDocumentKnowledge',
           'logoDataUrl', 'directory', 'productImages', 'telegramBotToken',
           'telegramChatId', 'telegramChannelUrl', 'tiktokHandle',
           'facebookPageUrl', 'websiteUrl', 'linkedinUrl',
@@ -588,9 +613,6 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
         });
       }
       setSavedTelegramBotToken(profile.telegramBotToken);
-      setBusinessKnowledgeBase(knowledgeState.businessKnowledgeBase);
-      setBusinessKnowledgeBaseSources(knowledgeState.businessKnowledgeBaseSources);
-      setBusinessKnowledgeBaseUpdatedAt(profile.businessKnowledgeBaseUpdatedAt || 0);
       setBusinessName(profile.businessName);
       setTelegramChannelUrl(channelUsername);
       if (user && !isDemoMode) setSavedBusinessName(profile.businessName);
@@ -600,7 +622,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
       // Fire-and-forget: Save Profile itself is already done, so a slow or
       // unreachable link reads this knowledge base in the background rather
       // than holding up the Save button or its confirmation.
-      void refreshBusinessKnowledgeIfNeeded(savedLinks);
+      void refreshBusinessKnowledgeIfNeeded([siteUrl, pageUrl, linkedInPageUrl].filter(Boolean));
     } catch (err: any) {
       console.error('Failed to save business profile:', err);
       setError(err.message || t('businessProfileSaveError'));
@@ -718,7 +740,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
 
             <div>
               <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest mb-2 block" htmlFor="business-description">
-                {language === 'km' ? 'អាជីវកម្មរបស់អ្នកលក់អ្វី?' : 'What does your business sell?'}
+                {language === 'km' ? 'ពិពណ៌នាអាជីវកម្ម' : 'Business description'}
               </label>
               <textarea
                 id="business-description"
@@ -762,6 +784,27 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
                 </p>
               )}
             </div>
+
+            <section className="rounded-3xl border border-brand-100 bg-gradient-to-br from-brand-50 to-white p-5 dark:border-slate-700 dark:from-slate-800 dark:to-slate-900">
+              <h3 className="text-lg font-bold text-brand-700 dark:text-brand-300">{language === 'km' ? 'អំពីអាជីវកម្មរបស់អ្នក' : 'About your business'}</h3>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{language === 'km' ? 'បន្ថែមព័ត៌មានសម្រាប់វីដេអូ អត្ថបទ រូបភាព និងការស្វែងរកអតិថិជន។ រក្សាទុកដោយប៊ូតុង Save Profile ដដែល។' : 'Add details for videos, copy, images, and prospect research. Use the existing Save Profile button below.'}</p>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {([
+                  { id: 'business-category', label: language === 'km' ? 'ប្រភេទអាជីវកម្ម' : 'Business category', value: businessCategory, set: setBusinessCategory, max: 200, placeholder: language === 'km' ? 'ឧ. ហាងកាហ្វេ' : 'e.g. cafe, skincare, real estate' },
+                  { id: 'key-offer', label: language === 'km' ? 'ផលិតផល និងសេវាកម្ម' : 'Products and services', value: keyOffer, set: setKeyOffer, max: 500, placeholder: language === 'km' ? 'ឧ. កាហ្វេត្រជាក់ និងនំ' : 'e.g. iced coffee and pastries' },
+                  { id: 'target-audience', label: language === 'km' ? 'អ្នកទិញគោលដៅ' : 'Ideal buyers', value: targetAudience, set: setTargetAudience, max: 400, placeholder: language === 'km' ? 'ឧ. ម្ចាស់អាជីវកម្មតូចៗនៅភ្នំពេញ' : 'e.g. small business owners in Phnom Penh' },
+                  { id: 'target-location', label: language === 'km' ? 'ទីក្រុង ឬខេត្តគោលដៅ' : 'Target city or province', value: targetLocation, set: setTargetLocation, max: 200, placeholder: language === 'km' ? 'ឧ. ភ្នំពេញ' : 'e.g. Phnom Penh' },
+                  { id: 'brand-voice', label: language === 'km' ? 'របៀបនិយាយរបស់ម៉ាក' : 'Brand voice', value: brandVoice, set: setBrandVoice, max: 300, placeholder: language === 'km' ? 'ឧ. រួសរាយ សាមញ្ញ និងរស់រវើក' : 'e.g. friendly, clear, energetic' },
+                  { id: 'business-goal', label: language === 'km' ? 'គោលដៅអាជីវកម្ម' : 'Business goal', value: businessGoal, set: setBusinessGoal, max: 400, placeholder: language === 'km' ? 'ឧ. បង្កើនការបញ្ជាទិញតាមអនឡាញ' : 'e.g. increase online orders' },
+                  { id: 'preferred-cta', label: language === 'km' ? 'អ្វីដែលចង់ឲ្យអតិថិជនធ្វើ' : 'Preferred call to action', value: preferredCallToAction, set: setPreferredCallToAction, max: 300, placeholder: language === 'km' ? 'ឧ. ផ្ញើសារមកទំព័រ Facebook' : 'e.g. message our Facebook Page' },
+                ]).map((field) => (
+                  <div key={field.id}>
+                    <label htmlFor={field.id} className="mb-1.5 block text-xs font-bold text-brand-700 dark:text-brand-300">{field.label}</label>
+                    <textarea id={field.id} value={field.value} onChange={(event) => field.set(event.target.value)} maxLength={field.max} rows={2} placeholder={field.placeholder} className="w-full rounded-xl border border-brand-100 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100" />
+                  </div>
+                ))}
+              </div>
+            </section>
 
             <div className="space-y-2">
               <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest block">
@@ -820,7 +863,7 @@ const BusinessProfile: React.FC<BusinessProfileProps> = ({ onClose }) => {
                   className="w-full px-4 py-3 bg-brand-50 border border-brand-100 dark:bg-slate-800 dark:border-slate-700 rounded-2xl text-sm text-brand-700 dark:text-slate-100 focus:outline-none focus:ring-2 ring-brand-500/20" />
               </div>
               <div>
-                <label htmlFor="business-website-url" className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">Website</label>
+                <label htmlFor="business-website-url" className="mb-1 block text-xs font-semibold text-slate-500 dark:text-slate-400">{language === 'km' ? 'គេហទំព័រផ្លូវការ' : 'Official website'}</label>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input id="business-website-url" type="url" inputMode="url" value={websiteUrl}
                     onChange={(e) => setWebsiteUrl(e.target.value)} placeholder="https://your-website.com"

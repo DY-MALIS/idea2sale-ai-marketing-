@@ -79,6 +79,20 @@ it('returns a company-specific Content Planner with ready-to-generate rows', asy
   expect(mocks.text.mock.calls[1][0].prompt).toContain('believable documentary-style commercial photograph');
 });
 
+it('routes the dashboard suggestion to the Content Planner instead of a plain chat table', async () => {
+  mocks.text
+    .mockResolvedValueOnce('## Content Planner\n\n### Day 1\n- Channel: Facebook\n- Topic: Helpful tip')
+    .mockResolvedValueOnce(JSON.stringify({ items: [] }));
+  const res = responseRecorder();
+  await handler({ method: 'POST', headers: {}, body: {
+    action: 'socialAgent', message: 'Help me plan and schedule content', language: 'en',
+    businessContext: { businessName: 'DGACADEMY' },
+  } }, res);
+  expect(res.statusCode).toBe(200);
+  expect(res.body.agentPlan).toBe(true);
+  expect(mocks.text.mock.calls[0][0].system).toContain('never use a Markdown table');
+});
+
 it.each([
   ['voiceAutomationCheck', 'Create a 7 day content plan in Excel'],
   ['socialAgent', 'Create a 7 day content plan in Excel'],

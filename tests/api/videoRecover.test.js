@@ -328,6 +328,6 @@ describe('video start recovery', () => {
     } }, res);
     expect(res.statusCode).toBe(200);
     expect(res.body.text).toBe('See how our practical training saves time.');
-    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining('within 8 seconds') }));
+    expect(mocks.text).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining('18 spoken words') }));
   });
 });

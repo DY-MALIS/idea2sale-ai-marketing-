@@ -95,29 +95,52 @@ describe('native Khmer video speech', () => {
   it('prepares an Edge-audio Seedance avatar and meaning-based motion', async () => {
     const prepared = await preparePlanVideoSpeech({ prompt:'Office',voiceOverText:'សួស្តី', voiceGender:'Male' });
     expect(prepared.script).toBe('សួស្តី');
-    expect(prepared.prompt).toContain('Supplied audio');
-    expect(prepared.prompt).toContain('REAL-TIME 1X SPEAKING SHOT');
+    expect(prepared.prompt).toContain('supplied audio');
+    expect(prepared.prompt).toContain('REAL-TIME SPEAKING SHOT');
+    expect(prepared.prompt).toContain('unmistakably male adult voice');
     expect(prepared.avatarPrompt).toContain('adult Cambodian man');
     expect(prepared.avatarPrompt).toContain('age 18 to 25');
-    expect(prepared.avatarPrompt).toContain('company-office clothing');
     expect(prepared.avatarPrompt).toContain('one clearly dominant photorealistic primary');
-    expect(prepared.avatarPrompt).toContain('supporting Cambodian coworkers or customers');
-    expect(prepared.avatarPrompt).toContain('face occupies at least one third');
-    expect(prepared.avatarPrompt).toContain('mouth gently closed');
+    expect(prepared.avatarPrompt).toContain('Dress the presenter neatly for the actual setting');
+    expect(prepared.avatarPrompt).toContain('mouth closed before speech');
+    expect(prepared.avatarPrompt).toContain('relevant product or task');
     expect(prepared.motionPrompt).toContain('TOP PRIORITY: PRECISE AUDIO-DRIVEN HUMAN SPEECH');
     expect(prepared.motionPrompt).toContain('ordinary real-world speed');
-    expect(prepared.motionPrompt).toContain('CONTINUOUS LIVELY ENERGY');
-    expect(prepared.motionPrompt).toContain('no pause, freeze or held pose');
-    expect(prepared.motionPrompt).toContain('Vary the gestures');
-    expect(prepared.motionPrompt).toContain('full, clear, natural mouth opening');
+    expect(prepared.motionPrompt).toContain('MEANINGFUL ACTION');
+    expect(prepared.motionPrompt).toContain('two or three distinct gestures or task steps');
+    expect(prepared.motionPrompt).toContain('Let hands settle naturally');
+    expect(prepared.motionPrompt).toContain('full natural mouth shapes');
     expect(prepared.mode).toBe('edge-seedance');
     expect(prepared.performanceStyle).toContain('natural Cambodian conversational voice');
     expect(prepared.performanceStyle).toContain('Fully pronounce every Khmer consonant');
-    expect(prepared.motionPrompt).toContain('natural breathing');
+    expect(prepared.motionPrompt).toContain('subtle breathing');
     expect(prepared.motionPrompt).toContain('synchronized frame by frame');
-    expect(prepared.motionPrompt).toContain('never a flat or mannequin-still stare');
+    expect(prepared.motionPrompt).toContain('facial reactions appropriate to the words');
     expect(prepared.prompt.length + prepared.motionPrompt.length).toBeLessThan(1400);
     expect(mocks.narration).not.toHaveBeenCalled();
+  });
+  it('keeps a selected female presenter and voice together in both visual prompts', async () => {
+    const prepared = await preparePlanVideoSpeech({
+      prompt: 'A cafe owner shows a fresh drink to a customer.',
+      voiceOverText: 'សួស្តី',
+      voiceGender: 'Female',
+      duration: 6,
+    });
+    expect(prepared.prompt).toContain('Cambodian woman');
+    expect(prepared.prompt).toContain('unmistakably female adult voice');
+    expect(prepared.avatarPrompt).toContain('Cambodian woman');
+    expect(prepared.avatarPrompt).toContain('cafe, shop or workplace');
+    expect(prepared.motionPrompt).toContain('selected female presenter');
+  });
+  it('keeps an explicitly selected illustrated look in the presenter image', async () => {
+    const prepared = await preparePlanVideoSpeech({
+      prompt: 'A polished 3D cartoon cafe owner lifts a cup.',
+      voiceOverText: 'សួស្តី',
+      voiceGender: 'Female',
+    });
+    expect(prepared.avatarPrompt).toContain('one clearly dominant illustrated primary');
+    expect(prepared.avatarPrompt).not.toContain('photorealistic primary');
+    expect(prepared.avatarPrompt).toContain('3D cartoon style');
   });
   it('does not reject a visually short Khmer script from combining-mark character counts', async () => {
     const script = 'បង្កើនប្រសិទ្ធភាពការងាររបស់អ្នកឲ្យលឿនជាមួយបច្ចេកវិទ្យា និងក្រុមការងាររបស់យើងថ្ងៃនេះ។';
@@ -128,7 +151,7 @@ describe('native Khmer video speech', () => {
   it('fills legacy plans with missing dialogue but respects silent requests', async () => {
     mocks.narration.mockResolvedValue('សួស្តី');
     expect((await preparePlanVideoSpeech({prompt:'Office', duration: 4})).script).toBe('សួស្តី');
-    expect(mocks.narration).toHaveBeenCalledWith('Office', 8, undefined);
+    expect(mocks.narration).toHaveBeenCalledWith('Office', 4, undefined);
     mocks.narration.mockClear();
     expect((await preparePlanVideoSpeech({prompt:'Office',voiceOverWanted:false})).mode).toBe('silent');
     expect(mocks.narration).not.toHaveBeenCalled();

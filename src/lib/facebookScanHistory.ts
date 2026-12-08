@@ -1,5 +1,22 @@
 import type { FacebookScanResult } from '../types';
 
+const dedupeSavedLeads = (leads: FacebookScanResult['potentialLeads']) => {
+  const normalized = (value: unknown) => String(value || '').trim().replace(/\/$/, '').toLocaleLowerCase();
+  const phoneKey = (value: unknown) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (/^8550[1-9]/.test(digits)) return `855${digits.slice(4)}`;
+    if (/^0[1-9]/.test(digits)) return `855${digits.slice(1)}`;
+    return digits;
+  };
+  return leads.filter((lead, index) => !leads.slice(0, index).some((previous) => {
+    if (!normalized(lead.businessName) || normalized(lead.businessName) !== normalized(previous.businessName)) return false;
+    if (!normalized(lead.evidenceSourceUrl) || normalized(lead.evidenceSourceUrl) !== normalized(previous.evidenceSourceUrl)) return false;
+    if (lead.address && previous.address && normalized(lead.address) !== normalized(previous.address)) return false;
+    if (lead.phone && previous.phone && phoneKey(lead.phone) !== phoneKey(previous.phone)) return false;
+    return true;
+  }));
+};
+
 export const normalizeFacebookScanHistoryResult = (
   raw: Partial<FacebookScanResult> | undefined,
 ): FacebookScanResult | null => {
@@ -40,7 +57,7 @@ export const normalizeFacebookScanHistoryResult = (
     },
     competitors: Array.isArray(raw.competitors) ? raw.competitors : [],
     marketTrends: Array.isArray(raw.marketTrends) ? raw.marketTrends : [],
-    potentialLeads: Array.isArray(raw.potentialLeads) ? raw.potentialLeads : [],
+    potentialLeads: Array.isArray(raw.potentialLeads) ? dedupeSavedLeads(raw.potentialLeads) : [],
     videoPlan: Array.isArray(raw.videoPlan) ? raw.videoPlan : [],
     summaryReport: typeof raw.summaryReport === 'string' ? raw.summaryReport : '',
   };

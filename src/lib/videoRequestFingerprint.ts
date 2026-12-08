@@ -3,6 +3,7 @@ type VideoSpeech = {
   voiceGender: string;
   businessName?: string;
   performanceStyle?: string;
+  deliveryStyle?: 'news' | 'conversational';
   allowScriptShortening?: boolean;
 };
 
@@ -13,6 +14,7 @@ type ResumeOptions = {
     voice: string;
     languageHint: 'Khmer' | 'English';
     performanceStyle: string;
+    deliveryStyle?: 'news' | 'conversational';
     audioUrl?: string;
     duration?: number;
   };
@@ -40,6 +42,7 @@ export const videoRequestFingerprint = (
       voice: resumeOptions.resumeNarration.voice,
       languageHint: resumeOptions.resumeNarration.languageHint,
       performanceStyle: resumeOptions.resumeNarration.performanceStyle,
+      deliveryStyle: resumeOptions.resumeNarration.deliveryStyle,
     },
     productImageUrl,
   });

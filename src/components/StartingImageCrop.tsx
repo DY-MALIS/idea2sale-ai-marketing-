@@ -4,7 +4,7 @@ type VideoImage = { base64: string; mimeType: string };
 
 type Props = {
   image: VideoImage;
-  aspectRatio: '9:16' | '16:9';
+  aspectRatio: '9:16' | '16:9' | '1:1';
   language: 'km' | 'en';
   onApply: (image: VideoImage) => void;
   onCancel: () => void;
@@ -30,8 +30,8 @@ const StartingImageCrop: React.FC<Props> = ({ image, aspectRatio, language, onAp
   const [zoom, setZoom] = useState(1);
   const [x, setX] = useState(50);
   const [y, setY] = useState(50);
-  const ratio = aspectRatio === '9:16' ? 9 / 16 : 16 / 9;
-  const previewWidth = aspectRatio === '9:16' ? 270 : 480;
+  const ratio = aspectRatio === '9:16' ? 9 / 16 : aspectRatio === '1:1' ? 1 : 16 / 9;
+  const previewWidth = aspectRatio === '9:16' ? 270 : aspectRatio === '1:1' ? 360 : 480;
   const previewHeight = Math.round(previewWidth / ratio);
 
   useEffect(() => {

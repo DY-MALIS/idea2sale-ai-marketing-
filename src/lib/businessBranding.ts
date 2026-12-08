@@ -6,6 +6,13 @@ import type { BusinessDirectoryEntry, BusinessProductImage, BusinessProfileData 
 export interface BusinessBranding {
   businessName: string;
   businessDescription: string;
+  businessCategory: string;
+  targetLocation: string;
+  targetAudience: string;
+  keyOffer: string;
+  brandVoice: string;
+  businessGoal: string;
+  preferredCallToAction: string;
   businessKnowledgeBase: string;
   businessDocumentKnowledge: string;
   logoDataUrl: string;
@@ -20,7 +27,7 @@ export interface BusinessBranding {
   linkedinUrl: string;
 }
 
-const emptyBranding = (): BusinessBranding => ({ businessName: '', businessDescription: '', businessKnowledgeBase: '', businessDocumentKnowledge: '', logoDataUrl: '', directory: [], productImages: [], telegramBotUsername: '', telegramBotActive: false, telegramChannelUrl: '', tiktokHandle: '', facebookPageUrl: '', websiteUrl: '', linkedinUrl: '' });
+const emptyBranding = (): BusinessBranding => ({ businessName: '', businessDescription: '', businessCategory: '', targetLocation: '', targetAudience: '', keyOffer: '', brandVoice: '', businessGoal: '', preferredCallToAction: '', businessKnowledgeBase: '', businessDocumentKnowledge: '', logoDataUrl: '', directory: [], productImages: [], telegramBotUsername: '', telegramBotActive: false, telegramChannelUrl: '', tiktokHandle: '', facebookPageUrl: '', websiteUrl: '', linkedinUrl: '' });
 
 // AI drafts cached in this browser belong to the profile that created them.
 // Keep the user's prompts, but clear generated output after a profile edit so
@@ -50,6 +57,13 @@ export async function getLatestBusinessBranding(user: User | null, isDemoMode: b
     return {
       businessName: String(profile?.businessName || '').trim(),
       businessDescription: String(profile?.businessDescription || '').trim(),
+      businessCategory: String(profile?.businessCategory || '').trim(),
+      targetLocation: String(profile?.targetLocation || '').trim(),
+      targetAudience: String(profile?.targetAudience || '').trim(),
+      keyOffer: String(profile?.keyOffer || '').trim(),
+      brandVoice: String(profile?.brandVoice || '').trim(),
+      businessGoal: String(profile?.businessGoal || '').trim(),
+      preferredCallToAction: String(profile?.preferredCallToAction || '').trim(),
       businessKnowledgeBase: String(profile?.businessKnowledgeBase || '').trim(),
       businessDocumentKnowledge: String(profile?.businessDocumentKnowledge || '').trim(),
       logoDataUrl: String(profile?.logoDataUrl || ''),

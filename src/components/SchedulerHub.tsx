@@ -12,6 +12,7 @@ import { collection, addDoc, doc, getDocFromServer, serverTimestamp } from 'fire
 import { useLanguage } from '../contexts/LanguageContext';
 import { saveLocalMedia } from '../lib/localMediaStore';
 import { withUploadTimeout } from '../lib/withUploadTimeout';
+import { compressScheduleVideo } from '../lib/compressScheduleVideo';
 import { requireTikTokAutomationConnection, requireYouTubeAutomationConnection } from '../lib/tiktokConnection';
 
 import { useAuth } from '../contexts/AuthContext';
@@ -362,6 +363,10 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
       if (event.data?.type === 'YOUTUBE_AUTH_SUCCESS') setYoutubeConnectionVersion((version) => version + 1);
       if (event.data?.type === 'TIKTOK_AUTH_SUCCESS') setTiktokJustConnected(true);
       if (event.data?.type === 'FACEBOOK_AUTH_SUCCESS') loadFacebookPages().catch(error => setFacebookConnectionError(error.message));
+      if (event.data?.type === 'FACEBOOK_AUTH_ERROR') {
+        setFacebookConnectionError(typeof event.data.message === 'string' ? event.data.message : 'Could not connect Facebook Page.');
+        setFacebookConnected(false);
+      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -853,7 +858,37 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     // If Telegram is one of several destinations and no separate Telegram
     // media was chosen, the shared video (required for TikTok/YouTube) is
     // reused for Telegram too rather than asking the user to upload it twice.
-    const effectiveTelegramMedia = telegramMediaFile || (platforms.includes('TELEGRAM') ? (videoFile || imageFile) : null);
+    let uploadVideoFile = videoFile;
+    let effectiveTelegramMedia = telegramMediaFile || (platforms.includes('TELEGRAM') ? (videoFile || imageFile) : null);
+    const needsCompression = !isDemoMode && (
+      (uploadVideoFile?.type.startsWith('video/') && uploadVideoFile.size > TELEGRAM_MEDIA_LIMIT_MB * MB)
+      || (effectiveTelegramMedia?.type.startsWith('video/') && effectiveTelegramMedia.size > TELEGRAM_MEDIA_LIMIT_MB * MB)
+    );
+    if (needsCompression) {
+      submittingRef.current = true;
+      setIsSubmitting(true);
+      setSubmissionStage(language === 'km' ? 'កំពុងបង្រួមវីដេអូសម្រាប់ Telegram…' : 'Compressing video for Telegram…');
+      try {
+        if (uploadVideoFile?.type.startsWith('video/') && uploadVideoFile.size > TELEGRAM_MEDIA_LIMIT_MB * MB) {
+          const original = uploadVideoFile;
+          uploadVideoFile = await compressScheduleVideo(original);
+          setVideoFile(uploadVideoFile);
+          if (effectiveTelegramMedia === original) effectiveTelegramMedia = uploadVideoFile;
+        }
+        if (effectiveTelegramMedia?.type.startsWith('video/') && effectiveTelegramMedia.size > TELEGRAM_MEDIA_LIMIT_MB * MB) {
+          effectiveTelegramMedia = await compressScheduleVideo(effectiveTelegramMedia);
+          setTelegramMediaFile(effectiveTelegramMedia);
+        }
+      } catch (error) {
+        setFormError(language === 'km'
+          ? `មិនអាចបង្រួមវីដេអូនេះបានទេ៖ ${error instanceof Error ? error.message : 'សូមព្យាយាមម្តងទៀត។'}`
+          : `Could not compress this video: ${error instanceof Error ? error.message : 'Please try again.'}`);
+        return;
+      } finally {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+      }
+    }
     const mediaError = platforms.includes('TELEGRAM') ? validateTelegramMedia(effectiveTelegramMedia, isDemoMode) : null;
     if (mediaError) {
       setFormError(mediaError);
@@ -865,7 +900,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
     }
     if (!isDemoMode) {
       const filesToUpload = [
-        ...(requiresVideo ? [videoFile] : []),
+        ...(requiresVideo ? [uploadVideoFile] : []),
         ...(platforms.includes('FACEBOOK') ? [imageFile] : []),
         ...(platforms.includes('TELEGRAM') ? [effectiveTelegramMedia] : []),
       ].filter((file): file is File => file !== null);
@@ -922,11 +957,11 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
       let videoUrl = hostedVideo?.url || '';
       let videoImageKitUrl = '';
       let imageUrl = '';
-      if (requiresVideo && videoFile) {
+      if (requiresVideo && uploadVideoFile) {
         // Facebook fetches the source URL itself, while YouTube and TikTok
         // download it from our server. A single public ImageKit URL works for
         // all four destinations and prevents a second Telegram upload.
-        const uploaded = await uploadMediaViaImageKit(videoFile, idToken);
+        const uploaded = await uploadMediaViaImageKit(uploadVideoFile, idToken);
         videoUrl = uploaded.mediaUrl;
         videoImageKitUrl = uploaded.mediaUrl;
       }
@@ -942,7 +977,7 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
         telegramMediaType = 'video';
       } else if (platforms.includes('TELEGRAM') && effectiveTelegramMedia) {
         // Reuse the same upload whenever Telegram uses the shared video.
-        if (effectiveTelegramMedia === videoFile && videoImageKitUrl) {
+        if (effectiveTelegramMedia === uploadVideoFile && videoImageKitUrl) {
           telegramMediaUrl = videoImageKitUrl;
           telegramMediaType = 'video';
         } else if (effectiveTelegramMedia === imageFile && imageUrl) {
@@ -1530,8 +1565,8 @@ const SchedulerHub: React.FC<SchedulerHubProps> = ({ handoffRequest, onHandoffCo
                           <p>{language === 'km' ? 'គណនីនេះមិនទាន់ភ្ជាប់ Facebook Page ទេ។ សូមភ្ជាប់ Page ដែលអ្នកមានសិទ្ធិបង្កើតផុស។' : 'No Facebook Page is connected to this account. Connect a Page with permission to create content before scheduling.'}</p>
                           <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900">
                             {language === 'km'
-                              ? 'បើ Facebook បង្ហាញ “App not active” ម្ចាស់អេបត្រូវបើកអេបឡើងវិញក្នុង Meta Developer និងកំណត់សិទ្ធិ Facebook Login/Page សម្រាប់អ្នកប្រើផ្សេងៗ។ ការរក្សា Facebook link ក្នុង Business Profile មិនអាចជំនួសការភ្ជាប់ Page បានទេ។'
-                              : 'If Facebook shows “App not active”, the app owner must reactivate the Meta app and enable Facebook Login/Page access for other users. Saving a Facebook link in Business Profile does not connect a Page for publishing.'}
+                              ? 'បើ Facebook បង្ហាញ “Feature Unavailable” ឬ “App not active” ម្ចាស់អេបត្រូវពិនិត្យ App Settings → Basic, App Review permissions និង Live mode ក្នុង Meta for Developers។ Business Verification តែម្ដងមិនទាន់បើក Facebook Login សម្រាប់អ្នកប្រើទូទៅទេ។'
+                              : 'If Facebook shows “Feature Unavailable” or “App not active”, the app owner must check App Settings → Basic, App Review permissions, and Live mode in Meta for Developers. Business Verification alone does not enable Facebook Login for other users.'}
                           </p>
                         </div>
                       )}

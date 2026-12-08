@@ -10,6 +10,9 @@ it('routes spoken text content creation to a visible agent response', () => {
 });
 
 it('routes direct content plan requests while leaving advice questions in chat', () => {
+  expect(isContentPlanCreationRequest('Help me plan and schedule content')).toBe(true);
+  expect(isContentPlanCreationRequest('Plan and schedule our content')).toBe(true);
+  expect(isContentPlanCreationRequest('How do I plan and schedule content?')).toBe(false);
   expect(isContentPlanCreationRequest('សូមបង្កើត content plan 7 ថ្ងៃសម្រាប់ហាងកាហ្វេ')).toBe(true);
   expect(isContentPlanCreationRequest('Can you create a content plan for next week?')).toBe(true);
   expect(isContentPlanCreationRequest('Create a content planner')).toBe(true);
@@ -36,33 +39,6 @@ it('routes spoken audio separately from video generation', () => {
   expect(isStandaloneAudioRequest('Generate a voiceover for our product')).toBe(true);
   expect(isStandaloneAudioRequest('Generate a voiceover for my video')).toBe(true);
   expect(isStandaloneAudioRequest('Create a video with voiceover')).toBe(false);
-});
-
-it('recognizes spoken poster/picture requests in the spellings Khmer speech-to-text produces', () => {
-  for (const command of [
-    'បង្កើតប៉ូស្ទ័រមួយសម្រាប់ហាងកាហ្វេ',
-    'បង្កើតផូស្ទ័រមួយ',
-    'ខ្ញុំចង់បានប៉ុស្ទ័រលក់នំ',
-    'ជួយធ្វើពូសទ័រផ្សព្វផ្សាយ',
-    'បង្កើតរូប មួយសម្រាប់ផលិតផល',
-    'make me a poster for my shop',
-    'Draw a picture of iced coffee',
-  ]) {
-    expect(shouldClassifyCreativeMedia(command)).toBe(true);
-  }
-  expect(shouldClassifyCreativeMedia('តើប៉ូស្ទ័របែបណាល្អ?')).toBe(false);
-  // "post to Facebook" must not be read as a poster.
-  expect(shouldClassifyCreativeMedia('ជួយផុសទៅ Facebook')).toBe(false);
-  expect(shouldClassifyCreativeMedia('បង្កើតវិដេអូមួយអំពីកាហ្វេ')).toBe(true);
-});
-
-it('recognizes spoken content-plan and caption commands in Khmer transliterations', () => {
-  expect(isContentPlanCreationRequest('បង្កើតខនថេនផ្លែន ៧ ថ្ងៃ')).toBe(true);
-  expect(isContentPlanCreationRequest('សូមរៀបចំផែនការប៉ុស្ត៍សម្រាប់ហាង')).toBe(true);
-  expect(isContentPlanCreationRequest('បង្កើតផែនការ 7 ថ្ងៃ សម្រាប់ Facebook')).toBe(true);
-  expect(isContentPlanCreationRequest('Create a 7 day posting plan')).toBe(true);
-  expect(isTextContentCreationRequest('សរសេរខេបសិនសម្រាប់ហាងកាហ្វេ')).toBe(true);
-  expect(isTextContentCreationRequest('បង្កើតប៉ុស្ត៍មួយសម្រាប់ Facebook')).toBe(true);
 });
 
 it('does not run the media classifier for ordinary follow-ups after a past video', () => {

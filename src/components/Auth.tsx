@@ -105,7 +105,7 @@ const Auth = ({ isSignedIn = false }: { isSignedIn?: boolean }) => {
           className="pointer-events-none absolute inset-x-0 top-0 h-[100svh] w-full object-cover object-center [mask-image:linear-gradient(to_bottom,black_0%,black_85%,transparent_100%)] lg:inset-0 lg:h-full lg:[mask-image:none]"
         /> : <video
           ref={videoRef}
-          src="/auth-original-face-loop.mp4"
+          src="/auth-keyboard-loop.mp4"
           poster="/auth-keyboard-poster.webp"
           autoPlay
           muted
@@ -122,7 +122,7 @@ const Auth = ({ isSignedIn = false }: { isSignedIn?: boolean }) => {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#10122c]/72 via-[#15142f]/10 to-transparent" />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#11142f]/35 via-transparent to-[#11142f]/10" />
 
-      <div className="relative z-10 mx-auto flex min-h-screen max-w-[1700px] flex-col px-5 pb-5 pt-6 sm:px-9 lg:px-14">
+      <div className="relative mx-auto flex min-h-screen max-w-[1700px] flex-col px-5 pb-5 pt-6 sm:px-9 lg:px-14">
         {videoNeedsPlay && <button
           type="button"
           onClick={() => void videoRef.current?.play().catch(() => setVideoNeedsPlay(true))}
@@ -159,6 +159,9 @@ const Auth = ({ isSignedIn = false }: { isSignedIn?: boolean }) => {
             </motion.button>
             <a href="#features" className="ml-4 inline-flex min-h-12 items-center text-sm font-semibold text-orange-100 underline-offset-4 hover:underline">
               {isKhmer ? 'ស្វែងយល់អំពីមុខងារ' : 'Explore the features'} <ArrowRight size={16} aria-hidden="true" className="ml-1.5" />
+            </a>
+            <a href={`/pricing?lang=${language}`} className="ml-4 inline-flex min-h-12 items-center text-sm font-semibold text-orange-100 underline-offset-4 hover:underline">
+              {isKhmer ? 'មើលកញ្ចប់ និងតម្លៃ' : 'See plans & pricing'} <ArrowRight size={16} aria-hidden="true" className="ml-1.5" />
             </a>
           </section>
 

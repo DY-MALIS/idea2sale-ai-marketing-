@@ -16,6 +16,10 @@ vi.mock('../../api/_openrouter.js', async (importOriginal) => ({
   ...(await importOriginal()),
   generateOpenRouterText: generateText,
 }));
+vi.mock('../../api/_billing.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  recordBillingUsage: vi.fn().mockResolvedValue({ allowed: true }),
+}));
 vi.mock('../../api/_firebaseAdmin.js', () => {
   const db = {
     collection: () => ({ doc: (id) => ({ id: id || 'generated-1' }) }),

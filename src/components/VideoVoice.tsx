@@ -44,7 +44,19 @@ import { resolveAutomationProductImageUrl } from '../lib/productImageMatch';
 type ToolType = 'video' | 'voice';
 type VoiceGender = 'Female' | 'Male';
 type VoicePersona = 'sreymom' | 'piseth';
+type VoiceDeliveryStyle = 'news' | 'conversational';
+const NEWS_DELIVERY_DIRECTION = 'Speak in the script’s language like a clear, composed news explainer talking to one listener. Use native Cambodian pronunciation for Khmer. Keep a moderate flowing pace, gentle emphasis on important facts, brief breath-sized pauses between clauses, and a settled ending. Say every word completely. Avoid advertising energy, theatrical announcing, sing-song rhythm, and robotic monotone.';
 type VideoAspectRatio = CreativeAutomationRequest['aspectRatio'];
+type VideoNarrationLanguage = 'Khmer' | 'English' | 'Both';
+type VideoStyle = 'documentary' | 'promotional' | 'inspirational' | 'educational' | 'ugc' | 'quick-demo';
+const VIDEO_STYLES: { id: VideoStyle; icon: string; label: string; labelKm: string; summary: string; summaryKm: string; direction: string }[] = [
+  { id: 'documentary', icon: '🎬', label: 'Cinematic', labelKm: 'បែបភាពយន្ត', summary: 'Real people and natural light', summaryKm: 'មនុស្សពិត ពន្លឺធម្មជាតិ', direction: 'Cinematic documentary with authentic people, natural light, observational camera work, and realistic detail.' },
+  { id: 'promotional', icon: '✨', label: 'Product ad', labelKm: 'ផ្សាយផលិតផល', summary: 'Polished product reveal', summaryKm: 'បង្ហាញផលិតផលឱ្យទាក់ទាញ', direction: 'Professional promotional video with a clear product or service focus, elegant composition, and polished camera movement.' },
+  { id: 'inspirational', icon: '💛', label: 'Storytelling', labelKm: 'និទានរឿង', summary: 'Warm human moments', summaryKm: 'អារម្មណ៍កក់ក្តៅ មានរឿងរ៉ាវ', direction: 'Inspirational storytelling with a strong opening, meaningful human action, warm emotion, and a memorable final image.' },
+  { id: 'educational', icon: '📚', label: 'Educational', labelKm: 'អប់រំ', summary: 'Show a clear process', summaryKm: 'បង្ហាញជំហានឱ្យច្បាស់', direction: 'Educational video showing one concrete process or idea clearly through relevant actions and readable visual progression.' },
+  { id: 'ugc', icon: '📱', label: 'Creator review', labelKm: 'អ្នកបង្កើតមាតិកាពិនិត្យផលិតផល', summary: 'Natural social video', summaryKm: 'និយាយធម្មជាតិ និងបង្ហាញការប្រើប្រាស់', direction: 'Authentic creator-style social video. Show a person naturally using or demonstrating the requested product, with direct camera engagement, quick realistic gestures, and a credible personal point of view. Do not invent a testimonial or results.' },
+  { id: 'quick-demo', icon: '⚡', label: 'Quick product demo', labelKm: 'បង្ហាញផលិតផលរហ័ស', summary: 'Action from the first frame', summaryKm: 'ចាប់ផ្ដើមសកម្មភាពភ្លាម', direction: 'Fast, clear product demonstration. Reveal the real product in the first frame, show its use through two or three distinct purposeful actions, and end with a strong clean product view.' },
+];
 type TikTokCreatorInfo = {
   creator_nickname: string;
   creator_username: string;
@@ -55,9 +67,8 @@ type TikTokCreatorInfo = {
   max_video_post_duration_sec: number;
 };
 
-// Keep platform formats explicit: social short video is portrait while a
-// standard YouTube post is landscape. Unsupported legacy values stay portrait.
-const normalizeVideoAspectRatio = (value: unknown): '9:16' | '16:9' => value === '16:9' ? '16:9' : '9:16';
+const normalizeVideoAspectRatio = (value: unknown): '9:16' | '16:9' | '1:1' =>
+  value === '16:9' || value === '1:1' ? value : '9:16';
 
 // None of the five /api/ai calls in this file had a timeout of their own --
 // if the connection itself stalls, the fetch just hangs forever with no
@@ -117,7 +128,7 @@ interface PendingVideoJob {
   imageFallbackReason?: string;
   expectedScript?: string;
   silentRequested?: boolean;
-  resumeNarration?: { text: string; voice: string; languageHint: 'Khmer' | 'English'; performanceStyle: string; audioUrl?: string; duration?: number };
+  resumeNarration?: { text: string; voice: string; languageHint: 'Khmer' | 'English'; performanceStyle: string; deliveryStyle?: VoiceDeliveryStyle; audioUrl?: string; duration?: number };
   aspectRatio?: VideoAspectRatio;
   createdAt: number;
 }
@@ -285,38 +296,12 @@ const measureNarrationDuration = async (audioUrl: string): Promise<number> => {
 // Compress before JSON/base64 transport to stay under Vercel's request limit.
 const MAX_VIDEO_IMAGES = 4;
 const MAX_VIDEO_IMAGE_BASE64_CHARS = 3_000_000;
-// A single user action is capped at eight seconds so its estimated total
-// OpenRouter spend cannot exceed $0.80.
-const VIDEO_LENGTH_OPTIONS = [8] as const;
-
-// Kept as a helper for the generation pipeline; the $0.80 ceiling currently
-// limits every supported duration to one clip of at most eight seconds.
-const getVideoSegments = (): number[] => [8];
+// A single user action stays within the eight-second provider cost cap.
+const VIDEO_LENGTH_OPTIONS = [4, 6, 8] as const;
+const getVideoSegments = (duration: number): number[] => [VIDEO_LENGTH_OPTIONS.includes(duration as typeof VIDEO_LENGTH_OPTIONS[number]) ? duration : 6];
 
 const FFMPEG_CORE_BASE_URL = 'https://unpkg.com/@ffmpeg/core@0.12.9/dist/esm';
 let ffmpegLoadPromise: Promise<any> | null = null;
-
-// Shows how long the current video generation has been running, so a
-// multi-minute provider render doesn't look frozen.
-const ElapsedTimer: React.FC<{ km: boolean }> = ({ km }) => {
-  const [seconds, setSeconds] = useState(0);
-  React.useEffect(() => {
-    const startedAt = Date.now();
-    const id = window.setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  return (
-    <div className="space-y-1">
-      <p className="font-mono text-2xl font-black tabular-nums text-brand-600 dark:text-brand-300">{clock}</p>
-      <p className="text-xs text-slate-500 dark:text-slate-400">
-        {km
-          ? 'វីដេអូ AI ជាធម្មតាចំណាយពេលពីរបីនាទី។ សូមកុំបិទទំព័រនេះ។'
-          : 'AI video usually takes a few minutes. Please keep this page open.'}
-      </p>
-    </div>
-  );
-};
 
 const getFFmpeg = async () => {
   if (!ffmpegLoadPromise) {
@@ -427,7 +412,7 @@ const GeneratedVideoPlayer: React.FC<{ src: string; language: 'km' | 'en'; aspec
   return (
     <div className={cn(
       'relative mx-auto w-full overflow-hidden rounded-3xl border border-brand-200 bg-black shadow-2xl',
-      aspectRatio === '16:9' ? 'aspect-video max-w-4xl' : 'aspect-[9/16] max-w-sm',
+      aspectRatio === '16:9' ? 'aspect-video max-w-4xl' : aspectRatio === '1:1' ? 'aspect-square max-w-2xl' : 'aspect-[9/16] max-w-sm',
     )}>
       <video
         key={playbackSrc}
@@ -532,12 +517,10 @@ const applyVoiceOver = async (
   };
   let videoBytes: Uint8Array;
   let audioBytes: Uint8Array;
-  let musicBytes: Uint8Array;
   try {
-    [videoBytes, audioBytes, musicBytes] = await Promise.all([
+    [videoBytes, audioBytes] = await Promise.all([
       fetchMuxInput(videoDataUrl, 'Generated video'),
       fetchMuxInput(audioDataUrl, 'Narration audio'),
-      fetchMuxInput('/audio/video-background.mp3', 'Background music'),
     ]);
   } catch (error) {
     if (error instanceof Error && /unavailable|is empty/.test(error.message)) throw error;
@@ -563,7 +546,6 @@ const applyVoiceOver = async (
     let audioDuration = validDuration(knownDurations?.audio) ? knownDurations.audio : null;
     await ffmpeg.writeFile('vo_input.mp4', videoBytes.slice());
     await ffmpeg.writeFile(`vo_audio.${audioExt}`, audioBytes.slice());
-    await ffmpeg.writeFile('vo_music.mp3', musicBytes.slice());
     if (!validDuration(videoDuration)) {
       videoDuration = await ffprobeDurationSeconds(ffmpeg, 'vo_input.mp4', 'vo_video_duration.txt');
     }
@@ -583,16 +565,14 @@ const applyVoiceOver = async (
     // asking the model to "talk fast" did. atempo only accepts 0.5-2.0 per instance, which
     // covers every speed this app requests.
     const safeSpeed = Number.isFinite(speed) ? Math.min(2, Math.max(0.5, speed)) : 1;
-    const musicRiseAt = Math.min(videoDuration, audioDuration / safeSpeed + 0.15);
     const muxInputs = [
       '-y', '-i', 'vo_input.mp4',
       '-i', `vo_audio.${audioExt}`,
-      '-stream_loop', '-1', '-i', 'vo_music.mp3',
       '-map', '0:v:0',
-      '-filter_complex', `[1:a]atempo=${safeSpeed},apad[voice];[2:a]volume='if(lt(t,${musicRiseAt}),0.12,0.45)':eval=frame[music];[voice][music]amix=inputs=2:duration=first:normalize=0[aout]`,
-      '-map', '[aout]',
+      '-map', '1:a:0',
     ];
     const muxOutput = [
+      '-filter:a', `atempo=${safeSpeed},apad`,
       '-c:a', 'aac',
       '-b:a', '160k',
       '-ar', '48000',
@@ -625,7 +605,7 @@ const applyVoiceOver = async (
     console.error('Voice-over mux failed:', error);
     throw new Error('Could not merge narration into the video. Please resume the saved job.');
   } finally {
-    await cleanupFfmpegFiles(ffmpeg, ['vo_input.mp4', `vo_audio.${audioExt}`, 'vo_music.mp3', 'vo_output.mp4', 'vo_video_duration.txt', 'vo_audio_duration.txt']);
+    await cleanupFfmpegFiles(ffmpeg, ['vo_input.mp4', `vo_audio.${audioExt}`, 'vo_output.mp4', 'vo_video_duration.txt', 'vo_audio_duration.txt']);
   }
 };
 
@@ -921,7 +901,7 @@ const attemptGenerateVideoClip = async (
   images: { base64: string; mimeType: string }[],
   duration: number,
   aspectRatio: VideoAspectRatio,
-  khmerSpeech?: { script: string; voiceGender: string; businessName?: string; performanceStyle?: string; allowScriptShortening?: boolean },
+  khmerSpeech?: { script: string; voiceGender: string; businessName?: string; performanceStyle?: string; deliveryStyle?: VoiceDeliveryStyle; allowScriptShortening?: boolean },
   productImageUrl?: string,
   idToken?: string,
   userId?: string,
@@ -1070,11 +1050,14 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const [voiceOverText, setVoiceOverText] = useState('');
   const [addingVoiceOver, setAddingVoiceOver] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolType>('video');
-  const [videoPrompt, setVideoPrompt] = useState('A realistic 8-second product marketing video: close-up product reveal on a real table, warm natural light, slow camera push-in, hand places the product naturally, detailed texture, cinematic depth of field, clean premium brand feeling');
-  const [videoLanguage, setVideoLanguage] = useState<'Khmer' | 'English'>('Khmer');
+  const [videoPrompt, setVideoPrompt] = useState('A lively product marketing video: show the product immediately, a hand picks it up and demonstrates it, quick natural camera reframing, warm daylight, sharp detail and a clear final product view.');
+  const [videoLanguage, setVideoLanguage] = useState<VideoNarrationLanguage>('Khmer');
+  const [videoStyle, setVideoStyle] = useState<VideoStyle>('quick-demo');
   const [voiceLanguage, setVoiceLanguage] = useState<'Khmer' | 'English'>('Khmer');
+  const [generatedVoiceScript, setGeneratedVoiceScript] = useState('');
   const [voiceGender, setVoiceGender] = useState<VoiceGender>('Female');
   const [voicePersona, setVoicePersona] = useState<VoicePersona>('sreymom');
+  const [voiceDeliveryStyle, setVoiceDeliveryStyle] = useState<VoiceDeliveryStyle>('conversational');
   const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedKhmerVoiceURI, setSelectedKhmerVoiceURI] = useState('');
   const [selectedEnglishVoiceURI, setSelectedEnglishVoiceURI] = useState('');
@@ -1093,6 +1076,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const [videoVoiceQualityNotice, setVideoVoiceQualityNotice] = useState<string | null>(null);
   const [ttsText, setTtsText] = useState('');
   const [generatedAudio, setGeneratedAudio] = useState<string | null>(null);
+  const [generatedAudioFormat, setGeneratedAudioFormat] = useState<'wav' | 'mp3'>('mp3');
   const [voiceFallbackMessage, setVoiceFallbackMessage] = useState<string | null>(null);
   const [audioLoading, setAudioLoading] = useState(false);
   const [needsApiKey, setNeedsApiKey] = useState(false);
@@ -1101,7 +1085,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const [cropStartingImage, setCropStartingImage] = useState(false);
   const [businessProductImages, setBusinessProductImages] = useState<BusinessProductImage[]>([]);
   const [selectedProductImageId, setSelectedProductImageId] = useState<string | null>(null);
-  const [videoDuration, setVideoDuration] = useState<number>(8);
+  const [videoDuration, setVideoDuration] = useState<number>(6);
   const [videoAspectRatio, setVideoAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [generatedVideoAspectRatio, setGeneratedVideoAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [captionPlatform, setCaptionPlatform] = useState<'TikTok' | 'YouTube'>('YouTube');
@@ -1138,17 +1122,16 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const restoreVideoHistory = (entry: GenerationHistoryEntry) => {
     const payload = (entry.payload || {}) as Record<string, unknown>;
     if (typeof payload.prompt === 'string') setVideoPrompt(payload.prompt);
-    if (payload.videoLanguage === 'Khmer' || payload.videoLanguage === 'English') setVideoLanguage(payload.videoLanguage);
+    if (payload.videoLanguage === 'Khmer' || payload.videoLanguage === 'English' || payload.videoLanguage === 'Both') setVideoLanguage(payload.videoLanguage);
+    if (VIDEO_STYLES.some((style) => style.id === payload.videoStyle)) setVideoStyle(payload.videoStyle as VideoStyle);
     if (typeof payload.voiceOverText === 'string') setVoiceOverText(payload.voiceOverText);
     if (payload.voiceGender === 'Male' || payload.voiceGender === 'Female') setVoiceGender(payload.voiceGender);
     if (payload.voicePersona === 'sreymom' || payload.voicePersona === 'piseth') setVoicePersona(payload.voicePersona);
-    // Restoring an older four/six-second result must not change the length
-    // selected for the next generation.
-    setVideoDuration(8);
+    setVideoDuration(6);
     const restoredRatio = normalizeVideoAspectRatio(payload.videoAspectRatio);
     setVideoAspectRatio(restoredRatio);
     setGeneratedVideoAspectRatio(restoredRatio);
-    setCaptionPlatform(restoredRatio === '16:9' ? 'YouTube' : 'TikTok');
+    setCaptionPlatform(restoredRatio === '9:16' ? 'TikTok' : 'YouTube');
     setActiveTool('video');
     setRecoverableVideoUrl(null);
     setTiktokPublishResult(null);
@@ -1568,7 +1551,9 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
             input: narration.text,
             voice: narration.voice,
             languageHint: narration.languageHint,
+            strictVoiceLanguage: true,
             performanceStyle: narration.performanceStyle,
+            deliveryStyle: narration.deliveryStyle,
           }, TTS_FETCH_TIMEOUT_MS);
           const ttsData = await ttsResponse.json();
           if (!ttsResponse.ok || !ttsData.audioUrl) throw new Error(ttsData.error || 'Could not restore video narration.');
@@ -1656,7 +1641,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
 
   const handleGenerateVideo = async (
     promptOverride?: string,
-    languageOverride?: 'Khmer' | 'English',
+    languageOverride?: VideoNarrationLanguage,
     voiceOverTextOverride?: string,
     durationOverride?: number,
     aspectRatioOverride?: VideoAspectRatio,
@@ -1677,9 +1662,11 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
     const generationAspectRatio: VideoAspectRatio = aspectRatioOverride || videoAspectRatio;
     const generationVoiceGender = voiceGenderOverride || voiceGender;
     const generationVoicePersona: VoicePersona = generationVoiceGender === 'Male' ? 'piseth' : 'sreymom';
-    const generationPerformanceStyle = performanceStyleOverride?.trim() || voicePersonas[generationVoicePersona].style;
+    const generationDeliveryStyle: VoiceDeliveryStyle = voiceDeliveryStyle;
+    const generationPerformanceStyle = performanceStyleOverride?.trim()
+      || (voiceDeliveryStyle === 'news' ? NEWS_DELIVERY_DIRECTION : voicePersonas[generationVoicePersona].style);
     setVideoAspectRatio(generationAspectRatio);
-    setCaptionPlatform(generationAspectRatio === '16:9' ? 'YouTube' : 'TikTok');
+    setCaptionPlatform(generationAspectRatio === '9:16' ? 'TikTok' : 'YouTube');
     setGeneratedVideoAspectRatio(generationAspectRatio);
     // An automation handoff carries its own narration choice. React has not
     // applied setVoiceOverEnabled() from the effect yet when this call begins.
@@ -1689,6 +1676,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         ? Boolean(voiceOverTextOverride.trim())
         : voiceOverEnabled;
     let voiceOverContent = (typeof voiceOverTextOverride === 'string' ? voiceOverTextOverride : (narrationRequested ? voiceOverText : '')).trim();
+    const requestedClipDuration = VIDEO_LENGTH_OPTIONS.includes(durationOverride as typeof VIDEO_LENGTH_OPTIONS[number]) ? durationOverride! : videoDuration;
+    let generatedNarration = false;
     if (!promptText && !videoImages.length) return;
     if (videoImages.reduce((total, image) => total + image.base64.length, 0) > MAX_VIDEO_IMAGE_BASE64_CHARS) {
       notify(language === 'km'
@@ -1725,12 +1714,6 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         user.getIdToken(),
         resetFFmpeg(),
       ]);
-      // Download/compile ffmpeg.wasm (~30 MB) while the provider renders the
-      // clip, instead of only after it finishes -- the logo watermark, voice-over
-      // and speech-check steps all need it, so this removes that wait from the
-      // end of every generation. A load failure here is ignored; the later
-      // steps call getFFmpeg() again and handle errors there.
-      void getFFmpeg().catch(() => { ffmpegLoadPromise = null; });
       // Resolved from this fresh read, not the mount-cached picker list, for
       // the same staleness guarantee every other business-context field here
       // already relies on. Automation-triggered calls never set
@@ -1744,14 +1727,19 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       }
       if (narrationRequested && !voiceOverContent
         && (narrationWantedOverride === true || !wantsSilentVideo(promptText))) {
-        const response = await fetchAiWithTimeout({ action: 'videoNarration', prompt: promptText || 'Product introduction', duration: 8, language: generationLanguage, businessContext });
+        const response = await fetchAiWithTimeout({ action: 'videoNarration', prompt: promptText || 'Product introduction', duration: requestedClipDuration, language: generationLanguage, businessContext });
         const data = await response.json();
         if (!response.ok || !data.text) throw new Error(data.error || 'Could not prepare video narration.');
         voiceOverContent = data.text;
+        generatedNarration = true;
         setVoiceOverText(data.text);
       }
       const silentRequested = !narrationRequested || (voiceOverTextOverride === undefined && wantsSilentVideo(promptText));
       if (silentRequested) voiceOverContent = '';
+      if (!silentRequested && generationLanguage === 'Both'
+        && (!/[\u1780-\u17ff]/u.test(voiceOverContent) || !/[A-Za-z]/u.test(voiceOverContent))) {
+        throw new Error('For Both languages, write a short narration line containing Khmer and English before generating.');
+      }
       // The scene-description language is independent of the spoken script.
       // Agent commands are often in English while requesting Khmer speech.
       const nativeKhmerSpeech = !silentRequested && /[\u1780-\u17ff]/u.test(voiceOverContent);
@@ -1761,20 +1749,22 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           text: voiceOverContent,
           voice: narrationPersona.openRouterVoice,
           languageHint: 'English' as const,
-          performanceStyle: `${narrationPersona.style} Read the exact provided text like you are speaking in a real conversation, not reading a script. Use human emotion, natural rhythm, clear consonants, natural pacing. Avoid robotic or AI narration.`,
+          performanceStyle: generationDeliveryStyle === 'news' ? NEWS_DELIVERY_DIRECTION
+            : `${narrationPersona.style} Read the exact provided text like you are speaking in a real conversation, not reading a script. Use human emotion, natural rhythm, clear consonants, natural pacing. Avoid robotic or AI narration.`,
+          deliveryStyle: generationDeliveryStyle,
           audioUrl: undefined as string | undefined,
           duration: undefined as number | undefined,
         }
         : undefined;
       const audioDirection = nativeKhmerSpeech ? 'Khmer/Cambodian context. '
         : (voiceOverContent ? 'Visual footage only. No speech or dialogue; narration is added separately. ' : '');
-      const prompt = `${audioDirection}${promptText || 'Create a realistic short marketing video from the uploaded reference image.'}${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
-      const segments = getVideoSegments();
-      // Every new user action is one eight-second clip.
-      // Preserve the exact Khmer script and let the server measure its real TTS
-      // duration; a code-point budget falsely rejects short-looking Khmer text
-      // because vowel/diacritic signs each increase String.length. Keep the
-      // splitter only for a future multi-clip workflow.
+      const styleDirection = VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction;
+      const illustratedVideo = /(?:cute polished 3D cartoon|modern flat vector illustration|បែបតុក្កតា 3D|បែបគំនូរវ៉ិចទ័រ)/i.test(promptText);
+      const futuristicVideo = /futuristic|high.tech|hologra|cyberpunk|neon|sci.fi/i.test(promptText);
+      const prompt = `${audioDirection}${promptText || 'Create a realistic short marketing video from the uploaded reference image.'}\nVIDEO STYLE: ${styleDirection} ${illustratedVideo ? 'Honor the selected illustrated look and use crisp transitions.' : futuristicVideo ? 'Use real people and spaces with cinematic dusk or night lighting, rich color, believable holographic effects, and quick purposeful transitions.' : 'Use photorealistic environments, balanced daylight, natural shadows, and quick purposeful transitions.'} The clip is ${requestedClipDuration} seconds. Preserve the exact subject, product, action, people, and setting requested above; the selected style changes presentation, not the brief. Start the main action in the first half-second. Show two or three distinct, relevant actions with brisk natural movement and a clear product or subject reveal. If a presenter speaks, show a ${generationVoiceGender === 'Male' ? 'male' : 'female'} presenter matching the chosen voice, with natural facial reactions that follow the meaning of each spoken clause. Time each gesture or task step to the related clause; keep the face engaged and the hands purposeful between phrases. Avoid slow camera pushes, held poses, repeated gestures and empty ending time.${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
+      const segments = getVideoSegments(requestedClipDuration);
+      // Preserve manual speech exactly; the server measures the actual TTS
+      // duration and rejects a line that cannot fit before a paid video job.
       const spokenSegments = nativeKhmerSpeech && voiceOverContent
         ? (segments.length === 1 ? [voiceOverContent] : splitKhmerScript(voiceOverContent, segments))
         : null;
@@ -1798,7 +1788,9 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           input: resumeNarration.text,
           voice: resumeNarration.voice,
           languageHint: resumeNarration.languageHint,
+          strictVoiceLanguage: true,
           performanceStyle: resumeNarration.performanceStyle,
+          deliveryStyle: resumeNarration.deliveryStyle,
         }, TTS_FETCH_TIMEOUT_MS);
         const ttsData = await ttsResponse.json().catch(() => ({}));
         if (!ttsResponse.ok || !ttsData.audioUrl) throw new Error(ttsData.error || 'Could not prepare video narration.');
@@ -1833,7 +1825,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
             voiceGender: generationVoiceGender,
             businessName: businessContext.businessName,
             performanceStyle: generationPerformanceStyle,
-            allowScriptShortening: allowScriptShorteningOverride === true,
+            deliveryStyle: generationDeliveryStyle,
+            allowScriptShortening: allowScriptShorteningOverride === true || generatedNarration,
           } : undefined,
           spokenSegments?.[i] ? selectedProductImageUrl : undefined,
           idToken,
@@ -1848,7 +1841,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
               ? 'ម៉ាស៊ីនបង្កើតវីដេអូបានទទួលសំណើ ហើយកំពុងដំណើរការ...'
               : 'The video provider accepted the job and is processing it...');
           } : undefined);
-        if (allowScriptShorteningOverride && segments.length === 1 && generatedClip.expectedScript
+        if ((allowScriptShorteningOverride || generatedNarration) && segments.length === 1 && generatedClip.expectedScript
           && generatedClip.expectedScript !== spokenSegments?.[i]) {
           voiceOverContent = generatedClip.expectedScript;
           setVoiceOverText(generatedClip.expectedScript);
@@ -1909,7 +1902,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   voiceOverText: voiceOverContent,
                   voiceGender: generationVoiceGender,
                   voicePersona: generationVoicePersona,
-                  videoDuration: 8,
+                  videoDuration: segments[0],
                   videoAspectRatio: generationAspectRatio,
                   hasSpeech: true,
                   needsReview: true,
@@ -2005,7 +1998,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
             voiceOverText: voiceOverContent,
             voiceGender: generationVoiceGender,
             voicePersona: generationVoicePersona,
-            videoDuration: 8,
+            videoStyle,
+            videoDuration: segments[0],
             videoAspectRatio: generationAspectRatio,
           },
         });
@@ -2101,26 +2095,35 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
 
     setAudioLoading(true);
     setGeneratedAudio(null);
+    setGeneratedVoiceScript('');
     setVoiceFallbackMessage(null);
     try {
       const selectedPersona = voicePersonas[voicePersona];
-      const hasKhmerText = /[\u1780-\u17FF]/.test(ttsText);
-      const hasEnglishText = /[A-Za-z]/.test(ttsText);
-      const languageHint = hasKhmerText && hasEnglishText
-        ? 'mixed Khmer and English'
-        : hasKhmerText
-          ? 'Khmer'
-          : voiceLanguage;
       const response = await fetchAiWithTimeout({
         action: 'ttsGenerate',
         input: ttsText,
         voice: selectedPersona.openRouterVoice,
-        languageHint,
-        performanceStyle: `${selectedPersona.style} Read the exact provided text like you are speaking in a real conversation, not reading a script. Keep Khmer words Khmer and English words English. Use human emotion, natural rhythm, clear consonants, natural pacing, short pauses, and real creator-style intonation. Avoid robotic or AI narration.`,
+        languageHint: voiceLanguage,
+        strictVoiceLanguage: true,
+        performanceStyle: voiceDeliveryStyle === 'news' ? NEWS_DELIVERY_DIRECTION
+          : `${selectedPersona.style} Read the exact provided text like you are speaking in a real conversation, not reading a script. Keep Khmer words Khmer and English words English. Use human emotion, natural rhythm, clear consonants, natural pacing, short pauses, and real creator-style intonation. Avoid robotic or AI narration.`,
+        deliveryStyle: voiceDeliveryStyle,
       }, TTS_FETCH_TIMEOUT_MS);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Audio generation failed.');
+      if (!response.ok || !data.audioUrl) throw new Error(data.error || 'Audio generation failed.');
       setGeneratedAudio(data.audioUrl);
+      setGeneratedAudioFormat(data.format === 'wav' || data.audioUrl.startsWith('data:audio/wav') ? 'wav' : 'mp3');
+      setGeneratedVoiceScript(String(data.spokenText || ttsText));
+      if (data.verificationInconclusive) setVoiceFallbackMessage(language === 'km'
+        ? 'បានបង្កើតសំឡេងធម្មជាតិហើយ ប៉ុន្តែមិនអាចផ្ទៀងផ្ទាត់ពាក្យនិយាយដោយស្វ័យប្រវត្តិបានទេ។ សូមស្តាប់ពិនិត្យមុនប្រើ។'
+        : 'Natural voice was generated, but the spoken words could not be verified automatically. Listen before using it.');
+      else if (data.fallbackReason) setVoiceFallbackMessage(data.provider === 'edge'
+        ? (language === 'km'
+          ? 'រឿងវែងនេះប្រើសំឡេងខ្មែរដើម្បីអានតាមអត្ថបទឱ្យត្រឹមត្រូវ។ សូមស្តាប់ពិនិត្យមុនផ្សព្វផ្សាយ។'
+          : String(data.fallbackReason))
+        : (language === 'km'
+          ? 'សំឡេងដែលបានជ្រើសមិនអាចប្រើបាន ហើយប្រព័ន្ធបានប្រើសំឡេងជំនួស។ សូមស្តាប់ពិនិត្យមុនផ្សព្វផ្សាយ។'
+          : String(data.fallbackReason)));
     } catch (error: any) {
       console.error(error);
       if (/OPEN_ROUTER_API_KEY|api key/i.test(error.message || '')) setNeedsApiKey(true);
@@ -2130,7 +2133,11 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           ? 'ម៉ូដែលបង្កើតសំឡេងដែលបានកំណត់ក្នុង Vercel មិនត្រឹមត្រូវទេ។ សូមដាក់ OPEN_ROUTER_TTS_MODEL=openai/gpt-audio-mini ហើយ redeploy។'
           : 'The configured TTS model is not available. Set OPEN_ROUTER_TTS_MODEL=openai/gpt-audio-mini in Vercel and redeploy.')
         : rawMessage;
-      if (/[\u1780-\u17FF]/.test(ttsText)) {
+      if (voiceLanguage === 'Khmer' || /[\u1780-\u17FF]/.test(ttsText)) {
+        if (friendlyMessage) {
+          setVoiceFallbackMessage(friendlyMessage);
+          return;
+        }
         setVoiceFallbackMessage(language === 'km'
           ? 'Khmer cloud TTS មិនអាចបង្កើត MP3 បាននៅពេលនេះ។ App មិនអានជាសំឡេង English fallback ទេ ដើម្បីរក្សាការអានខ្មែរ។ សូមសាកល្បងម្តងទៀត។'
           : 'Khmer cloud TTS could not create an MP3 right now. The app did not use an English browser voice fallback, so Khmer pronunciation is preserved.');
@@ -2150,7 +2157,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   };
 
   const speakWithBrowserVoice = (retryCount = 0) => {
-    if (!('speechSynthesis' in window) || !ttsText.trim()) return;
+    if (voiceLanguage === 'Khmer' || /[\u1780-\u17FF]/.test(ttsText) || !('speechSynthesis' in window) || !ttsText.trim()) return;
     window.speechSynthesis.cancel();
     const voices = browserVoices.length ? browserVoices : window.speechSynthesis.getVoices();
     if (!voices.length && retryCount < 5) {
@@ -2338,7 +2345,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       link.click();
       document.body.removeChild(link);
     } else if (activeTool === 'voice' && generatedAudio) {
-      const audioExt = generatedAudio.startsWith('data:audio/wav') ? 'wav' : 'mp3';
+      const audioExt = generatedAudioFormat;
       const link = document.createElement('a');
       link.href = generatedAudio;
       link.download = `idea2sale-audio-${Date.now()}.${audioExt}`;
@@ -2379,13 +2386,13 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const englishVoices = browserVoices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
   const estimatedKhmerSpeech = voiceOverEnabled && (voiceOverText.trim()
     ? /[\u1780-\u17ff]/u.test(voiceOverText)
-    : videoLanguage === 'Khmer');
+    : videoLanguage !== 'English');
   // Production may override the standard Veo model with the other approved
   // budget model. The browser cannot read that server-only setting, so show
   // the bounded range rather than a precise-looking price for the wrong model.
   const estimatedVideoCost = estimatedKhmerSpeech
-    ? `$${estimateVideoGenerationCostUsd({ duration: MAX_VIDEO_DURATION_SECONDS, khmerSpeech: true }).toFixed(2)}`
-    : `$${estimateVideoGenerationCostUsd({ duration: 8 }).toFixed(2)}–$${estimateVideoGenerationCostUsd({ duration: 8, model: KHMER_VIDEO_MODEL }).toFixed(2)}`;
+    ? `$${estimateVideoGenerationCostUsd({ duration: videoDuration, khmerSpeech: true }).toFixed(2)}`
+    : `$${estimateVideoGenerationCostUsd({ duration: videoDuration }).toFixed(2)}–$${estimateVideoGenerationCostUsd({ duration: videoDuration, model: KHMER_VIDEO_MODEL }).toFixed(2)}`;
 
   return (
     <div className="max-w-6xl mx-auto space-y-10">
@@ -2414,26 +2421,6 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
               {t('unlockPremiumAi')}
             </button>
           )}
-          <div className="flex bg-brand-100/50 p-1.5 rounded-2xl border border-brand-200 backdrop-blur-sm">
-            {[
-              { id: 'video', label: t('videoCreator'), icon: VideoIcon },
-              { id: 'voice', label: t('aiVoice'), icon: Mic },
-            ].map((tool) => (
-              <button 
-                key={tool.id}
-                onClick={() => setActiveTool(tool.id as ToolType)}
-                className={cn(
-                  "flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 whitespace-nowrap",
-                  activeTool === tool.id
-                    ? "bg-white dark:bg-slate-800 text-brand-700 shadow-md scale-105"
-                    : "text-brand-500 hover:text-brand-800"
-                )}
-              >
-                <tool.icon size={18} />
-                {tool.label}
-              </button>
-            ))}
-          </div>
           <button 
             onClick={handleTikTokAuth}
             disabled={isAuthenticating}
@@ -2462,28 +2449,88 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
         <div className="lg:col-span-5 space-y-8">
           <div className="glass p-8 rounded-[2.5rem] space-y-6 relative overflow-hidden">
+            <div className="flex flex-wrap gap-1.5 rounded-2xl border border-brand-200 bg-brand-100/50 p-1.5" role="group" aria-label={language === 'km' ? 'ជ្រើសរើសប្រភេទមាតិកា' : 'Choose what to create'}>
+              {[
+                { id: 'video', label: t('videoCreator'), icon: VideoIcon },
+                { id: 'voice', label: t('aiVoice'), icon: Mic },
+              ].map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setActiveTool(tool.id as ToolType)}
+                  aria-pressed={activeTool === tool.id}
+                  className={cn(
+                    'flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all whitespace-nowrap',
+                    activeTool === tool.id
+                      ? 'bg-white text-brand-700 shadow-md dark:bg-slate-800 dark:text-brand-400'
+                      : 'text-brand-500 hover:text-brand-800'
+                  )}
+                >
+                  <tool.icon size={18} />
+                  {tool.label}
+                </button>
+              ))}
+            </div>
             {activeTool === 'video' ? (
               <div className="space-y-6">
+                <PromptBuilder mode="video" language={language} onPromptChange={(prompt) => setVideoPrompt(prompt)}
+                  onGenerate={(prompt) => void handleGenerateVideo(prompt)} busy={loading || audioLoading} />
+                <div className="space-y-3">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-brand-400">{language === 'km' ? 'ជ្រើសស្ទីលវីដេអូ' : 'Choose video style'}</p>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-label={language === 'km' ? 'ជ្រើសស្ទីលវីដេអូ' : 'Choose video style'}>
+                    {VIDEO_STYLES.map((style) => (
+                      <button key={style.id} type="button" disabled={loading || audioLoading}
+                        aria-pressed={videoStyle === style.id}
+                        onClick={() => setVideoStyle(style.id)}
+                        className={cn('flex min-h-24 flex-col items-start justify-center gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
+                          videoStyle === style.id ? 'border-brand-500 bg-brand-100 text-brand-700 ring-2 ring-brand-500/30 dark:bg-brand-950/40 dark:text-brand-300' : 'border-brand-200 bg-brand-50 text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200')}>
+                        <span className="text-xl" aria-hidden="true">{style.icon}</span>
+                        <span className="text-sm font-bold">{language === 'km' ? style.labelKm : style.label}</span>
+                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{language === 'km' ? style.summaryKm : style.summary}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-bold uppercase tracking-widest text-brand-400">
-                    {language === 'km' ? 'Platform និងទម្រង់វីដេអូ' : 'Platform and video format'}
+                    {language === 'km' ? 'សមាមាត្រវីដេអូ' : 'Aspect ratio'}
                   </label>
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl border border-brand-200 bg-brand-50 p-2 dark:border-slate-600 dark:bg-slate-800" role="group" aria-label={language === 'km' ? 'ជ្រើសទម្រង់វីដេអូ' : 'Choose video format'}>
-                    {(['TikTok', 'YouTube'] as const).map((platform) => (
+                  <div className="grid grid-cols-3 gap-2 rounded-2xl border border-brand-200 bg-brand-50 p-2 dark:border-slate-600 dark:bg-slate-800" role="group" aria-label={language === 'km' ? 'ជ្រើសសមាមាត្រវីដេអូ' : 'Choose aspect ratio'}>
+                    {(['16:9', '9:16', '1:1'] as const).map((ratio) => (
                       <button
-                        key={platform}
+                        key={ratio}
                         type="button"
-                        onClick={() => selectVideoPlatform(platform)}
+                        onClick={() => {
+                          setVideoAspectRatio(ratio);
+                          setCaptionPlatform(ratio === '9:16' ? 'TikTok' : 'YouTube');
+                          setAiCaption('');
+                        }}
                         disabled={loading || audioLoading}
-                        aria-pressed={videoAspectRatio === (platform === 'TikTok' ? '9:16' : '16:9')}
+                        aria-pressed={videoAspectRatio === ratio}
                         className={cn(
                           'rounded-xl px-3 py-3 text-sm font-black transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-                          videoAspectRatio === (platform === 'TikTok' ? '9:16' : '16:9')
+                          videoAspectRatio === ratio
                             ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-700 dark:text-brand-300'
                             : 'text-brand-500 hover:bg-white/70 dark:text-slate-300 dark:hover:bg-slate-700/70',
                         )}
                       >
-                        {platform} {platform === 'TikTok' ? '9:16' : '16:9'}
+                        {ratio}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold uppercase tracking-widest text-brand-400">
+                    {language === 'km' ? 'ភាសានិទាន' : 'Narration language'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2 rounded-2xl border border-brand-200 bg-brand-50 p-2 dark:border-slate-600 dark:bg-slate-800" role="group" aria-label={language === 'km' ? 'ជ្រើសភាសានិទាន' : 'Choose narration language'}>
+                    {(['Khmer', 'English', 'Both'] as const).map((choice) => (
+                      <button key={choice} type="button" onClick={() => setVideoLanguage(choice)} disabled={loading || audioLoading}
+                        aria-pressed={videoLanguage === choice}
+                        className={cn('rounded-xl px-2 py-3 text-sm font-semibold disabled:opacity-60', videoLanguage === choice
+                          ? 'bg-white text-brand-700 shadow-sm dark:bg-slate-700 dark:text-brand-300'
+                          : 'text-brand-500 hover:bg-white/70 dark:text-slate-300 dark:hover:bg-slate-700/70')}>
+                        {choice}
                       </button>
                     ))}
                   </div>
@@ -2613,29 +2660,15 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                     </div>
                   </div>
                 )}
-                <PromptBuilder
-                  mode="video"
-                  language={language}
-                  onPromptChange={setVideoPrompt}
-                  onGenerate={(prompt) => void handleGenerateVideo(prompt)}
-                  busy={loading || audioLoading}
-                />
                 <div className="space-y-2">
                   <div className="flex justify-between items-center">
                     <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('sceneDescriptionLabel')}</label>
-                    <div className="flex bg-brand-50 p-1 rounded-xl border border-brand-100">
-                      {['Khmer', 'English'].map(lang => (
-                        <button key={lang} onClick={() => setVideoLanguage(lang as any)} className={cn("px-3 py-1 rounded-lg text-[10px] font-black", videoLanguage === lang ? "bg-white dark:bg-slate-800 text-brand-700 shadow-sm" : "text-brand-400")}>{lang}</button>
-                      ))}
-                    </div>
                   </div>
                   <textarea
                     value={videoPrompt}
                     onChange={(e) => setVideoPrompt(e.target.value)}
-                    placeholder={captionPlatform === 'YouTube'
-                      ? 'Describe a realistic YouTube video: subject, location, camera movement, action, lighting, mood...'
-                      : 'Describe a realistic TikTok ad: product, location, camera movement, action, lighting, mood...'}
-                    className="w-full h-40 p-5 text-sm rounded-2xl bg-brand-50 border border-brand-200 outline-none transition-all resize-none shadow-inner dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
+                    placeholder="Describe the subject, location, action, camera movement, lighting, and mood..."
+                    className="w-full h-32 p-5 rounded-2xl bg-brand-50 border border-brand-200 outline-none transition-all resize-none shadow-inner dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                   />
                 </div>
 
@@ -2658,6 +2691,9 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                       </button>
                     ))}
                   </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {language === 'km' ? `លទ្ធផលបច្ចុប្បន្ន៖ ${videoDuration} វិនាទី · 720p (មិនទាន់មាន 4K)` : `Current output: ${videoDuration} seconds · 720p (4K is not available yet)`}
+                  </p>
                   <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                     {language === 'km'
                       ? `${estimatedKhmerSpeech ? 'តម្លៃប៉ាន់ស្មាន' : 'ចន្លោះតម្លៃប៉ាន់ស្មាន'}៖ ${estimatedVideoCost} · កម្រិតប៉ាន់ស្មាន $${MAX_VIDEO_GENERATION_COST_USD.toFixed(2)}`
@@ -2666,8 +2702,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   {estimatedKhmerSpeech && (
                     <p className="text-xs text-slate-600 dark:text-slate-300">
                       {language === 'km'
-                        ? 'រយៈពេលដែលជ្រើសជាអតិបរមា។ វីដេអូនិយាយអាចខ្លីជាងនេះ ដើម្បីឱ្យមាត់ឈប់ពេលសំឡេងចប់។'
-                        : 'The selected length is a maximum. A speaking clip may be shorter so mouth movement ends with the narration.'}
+                        ? 'ស្គ្រីប AI នឹងចាប់ផ្តើមពីចំណុចសំខាន់ភ្លាមៗ ហើយនិយាយឱ្យរហ័ស ច្បាស់ សមនឹងរយៈពេលវីដេអូដែលបានជ្រើស។'
+                        : 'AI narration starts with the key point and fits the selected clip. Speech stays clear at a brisk pace.'}
                     </p>
                   )}
                 </div>
@@ -2701,6 +2737,11 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                         placeholder={t('voiceOverPlaceholder')}
                         className="w-full h-24 p-4 rounded-xl bg-brand-50 border border-brand-200 outline-none text-sm resize-none dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                       />
+                      <p className="text-xs text-brand-400">
+                        {language === 'km'
+                          ? `សម្រាប់វីដេអូ ${videoDuration} វិនាទី សំឡេងគួរនិយាយប្រហែល ${videoDuration - 1} វិនាទី។ បើប្រយោគខ្លីពេក សូមបន្ថែមព័ត៌មាន ឬជ្រើសវីដេអូខ្លីជាងនេះ។`
+                          : `For a ${videoDuration}-second video, narration should last about ${videoDuration - 1} seconds. Add detail to a short script or choose a shorter video.`}
+                      </p>
                       <div className="flex bg-brand-50 p-1 rounded-xl border border-brand-100 w-fit">
                         {[
                           { id: 'Female', label: language === 'km' ? 'សំឡេងស្រី' : 'Female' },
@@ -2723,6 +2764,22 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                           </button>
                         ))}
                       </div>
+                      <fieldset className="space-y-2">
+                        <legend className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">
+                          {language === 'km' ? 'របៀបនិយាយ' : 'Delivery style'}
+                        </legend>
+                        <div className="flex flex-wrap gap-2">
+                          {(['news', 'conversational'] as const).map((style) => (
+                            <button key={style} type="button" aria-pressed={voiceDeliveryStyle === style}
+                              onClick={() => setVoiceDeliveryStyle(style)}
+                              className={cn('rounded-lg border px-3 py-2 text-xs font-semibold', voiceDeliveryStyle === style
+                                ? 'border-brand-500 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-700 dark:bg-slate-800 dark:text-brand-200')}>
+                              {style === 'news' ? (language === 'km' ? 'ពន្យល់ព័ត៌មាន' : 'News explainer')
+                                : (language === 'km' ? 'សន្ទនា' : 'Conversational')}
+                            </button>
+                          ))}
+                        </div>
+                      </fieldset>
                     </div>
                   )}
                 </div>
@@ -2767,10 +2824,25 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('scriptTextLabel')}</label>
                   <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                     {language === 'km'
-                      ? 'សរសេរខ្មែរ អង់គ្លេស ឬលាយគ្នា។ ប្រព័ន្ធនឹងអានតាមភាសាដែលមានក្នុងអត្ថបទ។'
-                      : 'Write Khmer, English, or both. The app will read each language from your text.'}
+                      ? 'ជ្រើសភាសាសំឡេងខាងក្រោម។ បើជ្រើសខ្មែរ អត្ថបទអង់គ្លេសនឹងត្រូវបកប្រែជាខ្មែរមុនអាន។'
+                      : 'Choose the spoken language below. Khmer voice translates English text to Khmer before speaking.'}
                   </p>
                 </div>
+                <fieldset className="space-y-2">
+                  <legend className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">
+                    {language === 'km' ? 'ភាសាសំឡេង' : 'Spoken language'}
+                  </legend>
+                  <div className="flex gap-2">
+                    {(['Khmer', 'English'] as const).map((spokenLanguage) => (
+                      <button key={spokenLanguage} type="button" aria-pressed={voiceLanguage === spokenLanguage}
+                        onClick={() => setVoiceLanguage(spokenLanguage)}
+                        className={cn('rounded-lg border px-4 py-2 text-sm font-semibold', voiceLanguage === spokenLanguage
+                          ? 'border-brand-500 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-700 dark:bg-slate-800 dark:text-brand-200')}>
+                        {spokenLanguage === 'Khmer' ? (language === 'km' ? 'ខ្មែរ' : 'Khmer') : (language === 'km' ? 'អង់គ្លេស' : 'English')}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
                 <div className="flex justify-between items-end">
                   <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">
                     {language === 'km' ? 'ភេទសំឡេង' : 'Voice Type'}
@@ -2798,6 +2870,25 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                     ))}
                   </div>
                 </div>
+                <fieldset className="space-y-2">
+                  <legend className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">
+                    {language === 'km' ? 'របៀបនិយាយ' : 'Delivery style'}
+                  </legend>
+                  <div className="flex flex-wrap gap-2">
+                    {(['news', 'conversational'] as const).map((style) => (
+                      <button key={style} type="button" aria-pressed={voiceDeliveryStyle === style}
+                        onClick={() => setVoiceDeliveryStyle(style)}
+                        className={cn('rounded-lg border px-3 py-2 text-xs font-semibold', voiceDeliveryStyle === style
+                          ? 'border-brand-500 bg-brand-600 text-white' : 'border-brand-200 bg-brand-50 text-brand-700 dark:bg-slate-800 dark:text-brand-200')}>
+                        {style === 'news' ? (language === 'km' ? 'ពន្យល់ព័ត៌មាន' : 'News explainer')
+                          : (language === 'km' ? 'សន្ទនា' : 'Conversational')}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'km' ? 'របៀបពន្យល់ព័ត៌មានប្រើល្បឿនមធ្យម និងផ្អាកតាមឃ្លាដូចវីដេអូយោង។' : 'News explainer uses a measured, human pace and short pauses between ideas, like the reference video.'}
+                  </p>
+                </fieldset>
                 <div className="hidden">
                   <div className="flex items-center justify-between gap-3">
                     <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">
@@ -2886,9 +2977,9 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                 </div>
                 <textarea value={ttsText} onChange={(e) => setTtsText(e.target.value)} className="w-full h-48 p-4 rounded-2xl bg-brand-50 border border-brand-200 outline-none transition-all resize-none dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100" />
                 <p className="rounded-2xl border border-brand-100 bg-brand-50 px-4 py-3 text-xs font-semibold text-brand-700">
-                  {language === 'km'
-                    ? 'បញ្ចូលអត្ថបទខ្មែរ ឬអង់គ្លេស។ App នឹងព្យាយាមអានតាមភាសានៅក្នុងអត្ថបទដោយសំឡេងមនុស្សធម្មជាតិ។'
-                    : 'Enter Khmer or English text. The app will read it with the most natural available human voice.'}
+                  {voiceLanguage === 'Khmer'
+                    ? (language === 'km' ? 'សំឡេងខ្មែរនឹងអានអត្ថបទជាភាសាខ្មែរ។ បើអត្ថបទមានអង់គ្លេស ប្រព័ន្ធនឹងបកប្រែមុន។' : 'Khmer voice reads a Khmer script. English words are translated before speech.')
+                    : (language === 'km' ? 'សំឡេងអង់គ្លេសត្រូវការអត្ថបទអង់គ្លេស។' : 'English voice requires English text.')}
                 </p>
                 {false && ttsText && /[\u1780-\u17FF]/.test(ttsText) && !hasKhmerVoice && (
                   <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
@@ -2927,8 +3018,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   ? t('generating')
                   : activeTool === 'video'
                     ? (language === 'km'
-                      ? `បង្កើតវីដេអូ ${videoAspectRatio === '9:16' ? 'TikTok 9:16' : 'YouTube 16:9'}`
-                      : `Generate ${videoAspectRatio === '9:16' ? 'TikTok 9:16' : 'YouTube 16:9'} video`)
+                      ? `បង្កើតវីដេអូ ${videoAspectRatio}`
+                      : `Generate ${videoAspectRatio} video`)
                     : t('generateWithAi')}
               </span>
             </button>
@@ -2972,12 +3063,13 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                             ? `${t('generatingSegmentPrefix')} ${segmentProgress.current} ${t('generatingSegmentJoiner')} ${segmentProgress.total}`
                             : t('craftingContent')}
                   </p>
-                  {activeTool === 'video' && loading && <ElapsedTimer km={language === 'km'} />}
                 </div>
               ) : activeTool === 'video' && generatedVideo ? (
                 <div className="w-full space-y-6">
                   <div className="mx-auto w-fit rounded-full border border-brand-200 bg-brand-50 px-4 py-2 text-xs font-black text-brand-700 dark:border-slate-600 dark:bg-slate-800 dark:text-brand-300">
-                    {generatedVideoAspectRatio === '16:9'
+                    {generatedVideoAspectRatio === '1:1'
+                      ? (language === 'km' ? 'វីដេអូការ៉េ 1:1' : 'Square video · 1:1')
+                      : generatedVideoAspectRatio === '16:9'
                       ? (language === 'km' ? 'វីដេអូ YouTube ផ្ដេក 16:9' : 'YouTube landscape video · 16:9')
                       : (language === 'km' ? 'វីដេអូ TikTok បញ្ឈរ 9:16' : 'TikTok portrait video · 9:16')}
                   </div>
@@ -3210,18 +3302,22 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                 <div className="text-center space-y-6">
                   <Volume2 size={64} className="text-brand-600 mx-auto" />
                   {generatedAudio ? (
-                    <audio src={generatedAudio} controls className="w-full" />
+                    <>
+                      <audio src={generatedAudio} controls className="w-full" />
+                      {generatedVoiceScript && generatedVoiceScript !== ttsText && <p className="rounded-xl bg-brand-50 p-3 text-left text-sm text-brand-800 dark:bg-slate-800 dark:text-brand-100">{language === 'km' ? 'អត្ថបទដែលបានអាន៖ ' : 'Spoken script: '}{generatedVoiceScript}</p>}
+                      {voiceFallbackMessage && <p role="status" className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">{voiceFallbackMessage}</p>}
+                    </>
                   ) : (
                     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-semibold text-amber-800 space-y-4">
                       <p>{voiceFallbackMessage}</p>
                       <div className="flex flex-wrap justify-center gap-3">
-                        <button
+                        {voiceLanguage === 'English' && !/[\u1780-\u17FF]/.test(ttsText) && <button
                           type="button"
                           onClick={() => speakWithBrowserVoice()}
                           className="rounded-xl bg-brand-700 px-4 py-2 text-white hover:bg-brand-800 transition-all"
                         >
                           {language === 'km' ? 'ចាក់សំឡេងម្ដងទៀត' : 'Play again'}
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           onClick={handleDownload}
