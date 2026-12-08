@@ -3067,6 +3067,10 @@ Return ONLY a single valid JSON object with this exact structure:
 
     if (action === 'promptWrite') {
       const mode = ['image', 'poster', 'video'].includes(req.body?.mode) ? req.body.mode : 'image';
+      const referenceImage = String(req.body?.referenceImage || '');
+      if (referenceImage && (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(referenceImage) || referenceImage.length > 3_000_000)) {
+        return res.status(400).json({ error: 'Use a JPEG, PNG or WebP photo under 2 MB.' });
+      }
       const subject = String(req.body?.subject || '').trim().slice(0, 300);
       const details = String(req.body?.details || '').trim().slice(0, 500);
       const look = String(req.body?.look || '').trim().slice(0, 100);
@@ -3080,7 +3084,8 @@ Return ONLY a single valid JSON object with this exact structure:
       const text = await generateOpenRouterText({
         model: resolveOpenRouterTextModel(process.env.OPEN_ROUTER_LIVE_VOICE_MODEL || 'google/gemini-3.8-flash'),
         system: `You write ready-to-use prompts for professional marketing visuals. ${CAMBODIA_MARKET_CONTEXT}${businessContentInstruction(businessContext)}`,
-        prompt: `Create one detailed prompt for ${mode === 'video' ? 'an 8-second advertising video' : mode === 'poster' ? 'a marketing poster background photo' : 'an advertising image'}. Product or idea: ${resolveVisualPromptSubject(subject, businessContext)}. Extra details: ${details || 'none'}. Visual style: ${look}. Style inspiration: ${inspiration || 'none'}. If inspiration is provided, borrow its composition, palette, light and mood without copying its brand, logo, wording or exact artwork; a URL alone is not visual evidence. Mood: ${mood}. Lighting: ${lighting}. Camera: ${camera}. Colors: ${colors}. Choose a compelling setting and action specific to this business. Preserve every user-specified subject, product and constraint; when the user gives a subject, it takes priority over profile defaults. Describe realistic people and materials when appropriate. Do not request generated text or logos in the image. ${mode === 'video' ? 'Plan meaningful movement from the first half-second through the end: an expressive reaction and two or three distinct purposeful gestures or task steps at normal speed. Match facial emotion and actions to the intended narration meaning, but put no spoken dialogue in the visual prompt. Avoid static posing, slow motion and filler movement.' : 'Describe one clear frame with a strong focal subject and polished visual hierarchy.'} Write 2-3 concise paragraphs entirely in ${outputLanguage}. Output only the prompt.`,
+        prompt: `Create one detailed prompt for ${mode === 'video' ? 'an 8-second advertising video' : mode === 'poster' ? 'a marketing poster background photo' : 'an advertising image'}. Product or idea: ${subject || (referenceImage ? 'Use the actual product or subject visible in the attached photo' : resolveVisualPromptSubject(subject, businessContext))}. Extra details: ${details || 'none'}. Visual style: ${look}. Style inspiration: ${inspiration || 'none'}. If inspiration is provided, borrow its composition, palette, light and mood without copying its brand, logo, wording or exact artwork; a URL alone is not visual evidence. Mood: ${mood}. Lighting: ${lighting}. Camera: ${camera}. Colors: ${colors}. ${referenceImage ? 'The attached user photo is authoritative for the product, people, setting and visible details. Identify what is actually shown, keep its main subject recognizable, and design around that. Do not invent labels, ingredients, people or claims unsupported by the photo.' : ''} Choose a compelling setting and action specific to this business. Preserve every user-specified subject, product and constraint; when the user gives a subject, it takes priority over profile defaults. Describe realistic people and materials when appropriate. Do not request generated text or logos in the image. ${mode === 'video' ? 'Plan meaningful movement from the first half-second through the end: an expressive reaction and two or three distinct purposeful gestures or task steps at normal speed. Match facial emotion and actions to the intended narration meaning, but put no spoken dialogue in the visual prompt. Avoid static posing, slow motion and filler movement.' : 'Describe one clear frame with a strong focal subject and polished visual hierarchy.'} Write 2-3 concise paragraphs entirely in ${outputLanguage}. Output only the prompt.`,
+        ...(referenceImage ? { images: [{ base64: referenceImage.split(',')[1], mimeType: referenceImage.match(/^data:([^;]+)/i)[1] }] } : {}),
         temperature: 0.7,
         maxTokens: 700,
       });
@@ -3089,6 +3094,10 @@ Return ONLY a single valid JSON object with this exact structure:
 
     if (action === 'imageGenerate') {
       const prompt = String(req.body?.prompt || '').trim();
+      const referenceImage = String(req.body?.referenceImage || '');
+      if (referenceImage && (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(referenceImage) || referenceImage.length > 3_000_000)) {
+        return res.status(400).json({ error: 'Use a JPEG, PNG or WebP photo under 2 MB.' });
+      }
       const aspectRatio = String(req.body?.aspectRatio || '1:1');
       if (!prompt) return res.status(400).json({ error: 'Image prompt is required.' });
       {
@@ -3117,7 +3126,10 @@ Return ONLY a single valid JSON object with this exact structure:
         render3d: (value, source) => illustratedMediaPrompt(value, 'image', 'render3d', source),
         illustration: (value, source) => illustratedMediaPrompt(value, 'image', 'illustration', source),
       };
-      const image = await generateOpenRouterImage({ prompt: promptBuilders[look](scene, prompt), aspectRatio });
+      const referenceGuidance = referenceImage
+        ? '\nUSER PHOTO REFERENCE: This photo is the ground truth. Keep its actual main product or subject recognizable, including shape, color, material, packaging and visible branding. Improve the lighting, composition, setting and color treatment into a polished advertisement consistent with the selected style. Do not replace the product, invent claims or copy unrelated elements. Do not alter the identity of a person in the photo. Leave clear space for real typography added later.'
+        : '';
+      const image = await generateOpenRouterImage({ prompt: promptBuilders[look](scene, prompt) + referenceGuidance, aspectRatio, referenceImages: referenceImage ? [referenceImage] : [] });
       return res.status(200).json(image);
     }
 

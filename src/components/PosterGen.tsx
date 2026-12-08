@@ -585,7 +585,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const { notify, ToastHost } = useToast();
   const [activeTool, setActiveTool] = useState<ToolType>('poster');
   const [posterPrompt, setPosterPrompt] = useState('A candid premium lifestyle photograph in a Cambodian cafe: a friendly Cambodian woman serves a fresh pastry and a ceramic cup of coffee to a customer at a wooden table. Capture her natural smile and authentic hands, warm window daylight, realistic shadows and food texture, detailed cafe background, elegant commercial composition, sharp real-camera quality.');
-  const [visualPrompt, setVisualPrompt] = useState('A photorealistic product advertisement scene, real camera photo, premium lighting, natural shadows, detailed texture, cinematic depth of field, TikTok-ready composition');
+  const [visualPrompt, setVisualPrompt] = useState('');
   const [posterPromptFromBuilder, setPosterPromptFromBuilder] = useState(false);
   const [visualPromptFromBuilder, setVisualPromptFromBuilder] = useState(false);
   const [posterPromptLook, setPosterPromptLook] = useState('photo');
@@ -606,6 +606,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const [tiktokUser, setTiktokUser] = useState<any>(null);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
   const [posterPhotos, setPosterPhotos] = useState<{ dataUrl: string; name: string }[]>([]);
+  const [visualReference, setVisualReference] = useState<{ dataUrl: string; name: string } | null>(null);
   const [posterTextPrompt, setPosterTextPrompt] = useState('');
   const [isWritingPosterCopy, setIsWritingPosterCopy] = useState(false);
   const lastWrittenPosterPromptRef = useRef('');
@@ -622,6 +623,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       profileVersionRef.current += 1;
       setGeneratedImage(null);
       setPosterPhotos([]);
+      setVisualReference(null);
       setLoading(false);
     };
     window.addEventListener('business-profile-updated', clearPreviousProfileImage);
@@ -962,7 +964,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     const profileVersion = profileVersionRef.current;
     const prompt = typeof promptOverride === 'string' ? promptOverride.trim() : visualPrompt.trim();
     const aspectRatio = typeof aspectRatioOverride === 'string' ? aspectRatioOverride : visualAspectRatio;
-    if (!prompt) return;
+    if (!prompt && !visualReference) return;
     setLoading(true);
     setGeneratedImage(null);
     try {
@@ -971,13 +973,15 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       const expandedPrompt = await expandCreativeBrief({
         brief: prompt, mode: 'image', look: lookOverride || style.direction,
         user, isDemoMode, businessContext,
+        referenceImageDataUrl: visualReference?.dataUrl || '',
       });
-      const styledPrompt = typeof promptOverride === 'string' || visualPromptFromBuilder ? expandedPrompt : `${expandedPrompt}\nVISUAL STYLE: ${style.direction}`;
+      const photoBrief = expandedPrompt || 'Design a polished commercial image from the attached user photo. Keep its main subject recognizable; improve the light, composition and background.';
+      const styledPrompt = typeof promptOverride === 'string' || visualPromptFromBuilder ? photoBrief : `${photoBrief}\nVISUAL STYLE: ${style.direction}`;
       const brandedPrompt = businessContext.businessName
         ? `${styledPrompt}\nThis visual is for ${businessContext.businessName}; do not render the name as generated text because the saved logo is applied afterward.`
         : styledPrompt;
       const selectedLook = lookOverride || (visualPromptFromBuilder ? visualPromptLook : style.look);
-      const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: brandedPrompt, aspectRatio, look: selectedLook });
+      const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: brandedPrompt, aspectRatio, look: selectedLook, referenceImage: visualReference?.dataUrl });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Image generation failed.');
       const finalImage = await applyLogoWatermark(data.imageUrl, businessContext.logoDataUrl);
@@ -1308,6 +1312,37 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
               </div>
             ) : (
               <div className="space-y-5">
+                <div className="space-y-2">
+                  <label htmlFor="visual-reference-upload" className="text-[10px] font-bold uppercase tracking-widest text-brand-400">
+                    {language === 'km' ? 'រូបគំរូសម្រាប់បង្កើតរូបភាពថ្មី' : 'Your photo as a visual reference'}
+                  </label>
+                  <input id="visual-reference-upload" type="file" accept="image/png,image/jpeg,image/webp,image/*"
+                    disabled={loading}
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      try {
+                        const dataUrl = await optimizedImageDataUrl(file, { maxDimension: 1200, outputType: 'image/jpeg', quality: 0.85 });
+                        if (dataUrl.length > 3_000_000) throw new Error('Reference photo is too large.');
+                        setVisualReference({ dataUrl, name: file.name });
+                      } catch {
+                        notify(language === 'km' ? 'មិនអាចបើករូបនេះបានទេ។' : 'Could not open this photo.', 'error');
+                      }
+                    }}
+                    className="block w-full rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm dark:border-slate-600 dark:bg-slate-800" />
+                  {visualReference && <div className="flex items-center gap-3 rounded-xl border border-brand-200 p-2 dark:border-slate-600">
+                    <img src={visualReference.dataUrl} alt={visualReference.name} className="h-16 w-16 rounded-lg object-cover" />
+                    <span className="min-w-0 flex-1 truncate text-xs">{visualReference.name}</span>
+                    <button type="button" onClick={() => setVisualReference(null)} disabled={loading}
+                      className="rounded-lg px-2 py-1 text-xs font-semibold text-red-600 disabled:opacity-50">
+                      {language === 'km' ? 'ដករូប' : 'Remove'}
+                    </button>
+                  </div>}
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {language === 'km' ? 'AI នឹងរក្សាផលិតផលឬមនុស្សក្នុងរូបឲ្យស្គាល់បាន ហើយកែលម្អពន្លឺ ប្លង់ និងផ្ទៃខាងក្រោយ។' : 'AI keeps the main subject recognizable while improving lighting, composition, and background.'}
+                  </p>
+                </div>
                 <PromptBuilder mode="image" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setVisualPrompt(prompt); setVisualPromptLook(imageLookForStyle(look)); setVisualPromptFromBuilder(true); }}
                   onGenerate={(prompt, look) => void handleGenerateImage(prompt, undefined, imageLookForStyle(look))} busy={loading} />
                 <div className="space-y-2">
@@ -1353,7 +1388,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                 }
               }}
               disabled={loading || isWritingPosterCopy || isReadingPosterPhoto || (activeTool === 'visual'
-                ? !visualPrompt.trim()
+                ? !visualPrompt.trim() && !visualReference
                 : !posterDetails.brand.trim() || (!posterTextPrompt.trim() && !posterDetails.headline.trim() && !posterDetails.body.trim()))}
               className="w-full bg-gradient-to-r from-brand-600 to-crab-shell hover:from-brand-700 hover:to-crab-shell/90 text-white font-bold py-5 rounded-2xl flex items-center justify-center gap-3 transition-all shadow-xl shadow-brand-500/20"
             >

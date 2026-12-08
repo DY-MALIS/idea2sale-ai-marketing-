@@ -401,14 +401,18 @@ export async function generateOpenRouterWebSearch({ prompt, system = 'You are a 
 // gpt-audio-mini -> Google Translate).
 const FALLBACK_IMAGE_MODEL = 'bytedance-seed/seedream-4.5';
 
-export async function generateOpenRouterImage({ prompt, aspectRatio = '1:1', model, timeoutMs }) {
+export async function generateOpenRouterImage({ prompt, aspectRatio = '1:1', model, timeoutMs, referenceImages = [] }) {
   const primaryModel = resolveOpenRouterImageModel(model);
+  const references = Array.isArray(referenceImages)
+    ? referenceImages.filter((url) => /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(String(url)) && url.length <= 3_000_000).slice(0, 4)
+    : [];
   const buildBody = (modelId) => ({
     model: modelId,
     prompt,
     aspect_ratio: aspectRatio,
     output_format: 'png',
     n: 1,
+    ...(references.length ? { input_references: references.map((url) => ({ type: 'image_url', image_url: { url } })) } : {}),
   });
 
   let data;

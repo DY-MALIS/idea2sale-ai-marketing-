@@ -35,4 +35,16 @@ describe('short creative briefs', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unavailable')));
     expect(await expandCreativeBrief({ brief: 'mango drink', mode: 'image', look: 'photo', user: null, isDemoMode: true, businessContext })).toBe('mango drink');
   });
+
+  it('can plan from an uploaded photo when the user writes no prompt', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ text: 'A premium mango drink on a clean cafe counter, with rich natural light and a clear product close-up throughout the short video.' }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await expandCreativeBrief({
+      brief: '', mode: 'video', look: 'commercial', user: null, isDemoMode: true,
+      businessContext, referenceImageDataUrl: 'data:image/jpeg;base64,AAAA',
+    });
+    expect(result).toContain('mango drink');
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.referenceImage).toBe('data:image/jpeg;base64,AAAA');
+  });
 });
