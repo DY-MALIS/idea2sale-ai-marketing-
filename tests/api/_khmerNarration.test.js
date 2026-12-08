@@ -18,9 +18,9 @@ describe('Khmer narration', () => {
     mocks.designedConfigured.mockReturnValue(true);
     mocks.designed.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini-designed', duration: 2 });
     mocks.transcribe.mockResolvedValue('សួស្តី');
-    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice, requireVerifiedLanguage: true });
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', voice, performanceStyle: 'Playful product reveal.', requireVerifiedLanguage: true });
     expect(result.provider).toBe('gemini-designed');
-    expect(mocks.designed).toHaveBeenCalledWith(expect.objectContaining({ voice: expected }));
+    expect(mocks.designed).toHaveBeenCalledWith(expect.objectContaining({ voice: expected, performanceStyle: 'Playful product reveal.', deliveryStyle: 'conversational' }));
     expect(mocks.gemini).not.toHaveBeenCalled();
   });
   it('retains the prebuilt voice if the designed voice fails', async () => {
