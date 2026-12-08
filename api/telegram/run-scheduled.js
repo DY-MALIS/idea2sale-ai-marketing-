@@ -283,6 +283,7 @@ const startPlanVideoJob = async (item, speech) => {
     generateAudio: false,
     allowImageFallback: true,
     allowScriptShortening: item.scriptEditedByUser !== true,
+    matchStandaloneVoice: true,
     aspectRatio: item.aspectRatio || '9:16',
     productImageUrl,
   });
