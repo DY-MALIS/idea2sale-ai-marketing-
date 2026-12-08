@@ -36,6 +36,7 @@ import { deleteGenerationHistory, GenerationHistoryEntry, saveGenerationHistory,
 import HistoryPanel from './HistoryPanel';
 import StartingImageCrop from './StartingImageCrop';
 import PromptBuilder from './PromptBuilder';
+import { expandCreativeBrief } from '../lib/creativeBrief';
 import { estimateVideoGenerationCostUsd, KHMER_VIDEO_MODEL, MAX_VIDEO_DURATION_SECONDS, MAX_VIDEO_GENERATION_COST_USD } from '../../shared/videoCost.js';
 import { videoOptionsFromRecoveredStart } from '../lib/videoRecoveryState';
 import { videoRequestFingerprint } from '../lib/videoRequestFingerprint';
@@ -1714,6 +1715,12 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         user.getIdToken(),
         resetFFmpeg(),
       ]);
+      const enhancedVideoPromptPromise = expandCreativeBrief({
+        brief: promptText, mode: 'video',
+        look: VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction,
+        constraints: `If a person speaks, the only speaker is ${generationVoiceGender === 'Male' ? 'male' : 'female'}, matching the selected voice. Do not invent a spoken line or change the product.`,
+        user, isDemoMode, businessContext,
+      });
       // Resolved from this fresh read, not the mount-cached picker list, for
       // the same staleness guarantee every other business-context field here
       // already relies on. Automation-triggered calls never set
@@ -1761,7 +1768,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       const styleDirection = VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction;
       const illustratedVideo = /(?:cute polished 3D cartoon|modern flat vector illustration|បែបតុក្កតា 3D|បែបគំនូរវ៉ិចទ័រ)/i.test(promptText);
       const futuristicVideo = /futuristic|high.tech|hologra|cyberpunk|neon|sci.fi/i.test(promptText);
-      const prompt = `${audioDirection}${promptText || 'Create a realistic short marketing video from the uploaded reference image.'}\nVIDEO STYLE: ${styleDirection} ${illustratedVideo ? 'Honor the selected illustrated look and use crisp transitions.' : futuristicVideo ? 'Use real people and spaces with cinematic dusk or night lighting, rich color, believable holographic effects, and quick purposeful transitions.' : 'Use photorealistic environments, balanced daylight, natural shadows, and quick purposeful transitions.'} The clip is ${requestedClipDuration} seconds. Preserve the exact subject, product, action, people, and setting requested above; the selected style changes presentation, not the brief. Start the main action in the first half-second. Show two or three distinct, relevant actions with brisk natural movement and a clear product or subject reveal. If a presenter speaks, show a ${generationVoiceGender === 'Male' ? 'male' : 'female'} presenter matching the chosen voice, with natural facial reactions that follow the meaning of each spoken clause. Time each gesture or task step to the related clause; keep the face engaged and the hands purposeful between phrases. Avoid slow camera pushes, held poses, repeated gestures and empty ending time.${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
+      const expandedVideoPrompt = await enhancedVideoPromptPromise;
+      const prompt = `${audioDirection}${expandedVideoPrompt || 'Create a realistic short marketing video from the uploaded reference image.'}\nVIDEO STYLE: ${styleDirection} ${illustratedVideo ? 'Honor the selected illustrated look and use crisp transitions.' : futuristicVideo ? 'Use real people and spaces with cinematic dusk or night lighting, rich color, believable holographic effects, and quick purposeful transitions.' : 'Use photorealistic environments, balanced daylight, natural shadows, and quick purposeful transitions.'} The clip is ${requestedClipDuration} seconds. Preserve the exact subject, product, action, people, and setting requested above; the selected style changes presentation, not the brief. Start the main action in the first half-second. Show two or three distinct, relevant actions with brisk natural movement and a clear product or subject reveal. If a presenter speaks, show a ${generationVoiceGender === 'Male' ? 'male' : 'female'} presenter matching the chosen voice, with natural facial reactions that follow the meaning of each spoken clause. Time each gesture or task step to the related clause; keep the face engaged and the hands purposeful between phrases. Avoid slow camera pushes, held poses, repeated gestures and empty ending time.${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
       const segments = getVideoSegments(requestedClipDuration);
       // Preserve manual speech exactly; the server measures the actual TTS
       // duration and rejects a line that cannot fit before a paid video job.
