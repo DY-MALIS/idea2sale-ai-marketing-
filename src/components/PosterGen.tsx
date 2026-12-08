@@ -20,6 +20,7 @@ import BusinessPublishingContext from './BusinessPublishingContext';
 import { deleteGenerationHistory, GenerationHistoryEntry, saveGenerationHistory, useGenerationHistory } from '../lib/generationHistory';
 import HistoryPanel from './HistoryPanel';
 import PromptBuilder from './PromptBuilder';
+import { expandCreativeBrief } from '../lib/creativeBrief';
 import { optimizedImageDataUrl } from '../lib/imageUpload';
 
 const LOGO_MARGIN_RATIO = 0.045;
@@ -874,6 +875,12 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         lastWrittenPosterPromptRef.current = posterTextPrompt.trim();
       }
       const effectiveBrand = businessContext.businessName || requestedDetails.brand;
+      const visualDescription = baseImage ? requestedPrompt : await expandCreativeBrief({
+        brief: requestedPrompt,
+        mode: 'poster',
+        look: options.look || requestedDetails.style,
+        user, isDemoMode, businessContext,
+      });
       // Only mention headline/CTA when actually filled in -- sending literal
       // `The main headline is ""` noise for an empty field confuses the prompt.
       // Framed as "creative concept/mood" rather than literal text to render:
@@ -902,7 +909,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
             ? 'Keep the hero product large in the center and lower two-thirds, with contextual elements creating depth and movement around it; leave a quieter upper-left area for real typography added afterward. Make it read like a polished social product campaign at thumbnail size.'
             : 'Keep the important subject within the central 80% for a smaller rounded photo frame.';
       const fullPrompt = `Create the visual background for a professionally designed marketing poster for a brand named "${effectiveBrand}".${headlineNote}${ctaNote}${styleNote}
-      Visual description: ${requestedPrompt}.
+      Visual description: ${visualDescription}.
       ${sceneDirection} ${layoutDirection} The app renders the headline and call-to-action itself, so do not paint text or poster typography inside the image.
 
       CRITICAL INSTRUCTION:
@@ -961,7 +968,11 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     try {
       const businessContext = await getLatestBusinessBranding(user, isDemoMode);
       const style = VISUAL_STYLES.find((option) => option.id === visualStyle) || VISUAL_STYLES[0];
-      const styledPrompt = typeof promptOverride === 'string' || visualPromptFromBuilder ? prompt : `${prompt}\nVISUAL STYLE: ${style.direction}`;
+      const expandedPrompt = await expandCreativeBrief({
+        brief: prompt, mode: 'image', look: lookOverride || style.direction,
+        user, isDemoMode, businessContext,
+      });
+      const styledPrompt = typeof promptOverride === 'string' || visualPromptFromBuilder ? expandedPrompt : `${expandedPrompt}\nVISUAL STYLE: ${style.direction}`;
       const brandedPrompt = businessContext.businessName
         ? `${styledPrompt}\nThis visual is for ${businessContext.businessName}; do not render the name as generated text because the saved logo is applied afterward.`
         : styledPrompt;
