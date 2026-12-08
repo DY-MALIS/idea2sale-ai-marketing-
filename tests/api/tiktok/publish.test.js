@@ -55,6 +55,7 @@ vi.mock('../../../api/_telegramClaim.js', () => ({
   isSourcePlanActive: vi.fn().mockResolvedValue(true),
 }));
 vi.mock('../../../api/_alert.js', () => ({ notifyAdmins: mockNotifyAdmins }));
+vi.mock('../../../api/_tiktokVideo.js', () => ({ prepareTikTokVideo: vi.fn(async (video) => video) }));
 vi.mock('../../../api/_youtube.js', () => ({
   scheduleYouTubeQStashDelivery: mockScheduleYouTube,
   getYouTubeAutomationAccessToken: mockGetYouTubeToken,
