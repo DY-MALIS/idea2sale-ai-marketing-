@@ -7,7 +7,7 @@ export const isShortCreativeBrief = (brief: string): boolean => {
 };
 
 export async function expandCreativeBrief({
-  brief, mode, look, user, isDemoMode, businessContext, constraints = '',
+  brief, mode, look, user, isDemoMode, businessContext, constraints = '', referenceImageDataUrl = '',
 }: {
   brief: string;
   mode: 'image' | 'poster' | 'video';
@@ -16,8 +16,9 @@ export async function expandCreativeBrief({
   isDemoMode: boolean;
   businessContext: BusinessBranding;
   constraints?: string;
+  referenceImageDataUrl?: string;
 }): Promise<string> {
-  if (!isShortCreativeBrief(brief)) return brief;
+  if (!isShortCreativeBrief(brief) && !(referenceImageDataUrl && !brief.trim())) return brief;
   const controller = new AbortController();
   const timeout = globalThis.setTimeout(() => controller.abort(), 18_000);
   try {
@@ -27,6 +28,7 @@ export async function expandCreativeBrief({
       headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
       body: JSON.stringify({
         action: 'promptWrite', mode, subject: brief, look, details: constraints, language: 'en',
+        ...(referenceImageDataUrl ? { referenceImage: referenceImageDataUrl } : {}),
         businessContext: isDemoMode ? businessContext : undefined,
       }),
       signal: controller.signal,
@@ -35,7 +37,9 @@ export async function expandCreativeBrief({
     const data = await response.json();
     const expanded = String(data?.text || '').trim();
     if (expanded.length < 80) return brief;
-    return `${expanded}\nOriginal user request (keep this subject and every stated constraint): ${brief}`;
+    return brief.trim()
+      ? `${expanded}\nOriginal user request (keep this subject and every stated constraint): ${brief}`
+      : expanded;
   } catch (error) {
     console.warn('Creative brief expansion failed; using the original brief:', error);
     return brief;

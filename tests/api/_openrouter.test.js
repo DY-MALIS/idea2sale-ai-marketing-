@@ -112,6 +112,16 @@ describe('generateOpenRouterImage fallback', () => {
     expect(result.imageUrl).toBe('data:image/png;base64,AAAA');
   });
 
+  it('sends an uploaded photo as an image editing reference', async () => {
+    process.env.OPEN_ROUTER_API_KEY = 'test-key';
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: [{ b64_json: 'AAAA' }] }));
+    global.fetch = fetchMock;
+    const photo = 'data:image/jpeg;base64,AAAA';
+    await generateOpenRouterImage({ prompt: 'Polish the product photo', referenceImages: [photo] });
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.input_references).toEqual([{ type: 'image_url', image_url: { url: photo } }]);
+  });
+
   it('retries with the fallback model when the primary model errors', async () => {
     process.env.OPEN_ROUTER_API_KEY = 'test-key';
     const fetchMock = vi.fn()
