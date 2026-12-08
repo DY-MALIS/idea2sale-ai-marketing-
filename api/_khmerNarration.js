@@ -344,7 +344,7 @@ export async function generateKhmerSpeech({
 // video narration has separate quality and pronunciation requirements.
 export async function generateKhmerConversationSpeech(options) {
   try {
-    return await generateKhmerSpeech({ ...options, preferNaturalVoice: true, edgeRate: '+0%' });
+    return await generateKhmerSpeech({ ...options, edgeRate: '+0%' });
   } catch (error) {
     const audio = await generateTranslateSpeech({ input: options.input });
     return {

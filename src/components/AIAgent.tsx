@@ -1418,14 +1418,9 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
       fallbackAudioRef.current = fallbackAudio;
       fallbackAudio.src = SILENT_WAV_DATA_URL;
       void fallbackAudio.play().catch(() => {});
-      if (Date.now() < voiceRetryAt) {
-        startFallbackVoice(session);
-        return;
-      }
-      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioContextCtor) throw new Error('Live audio is not supported by this browser.');
-      const playbackContext: AudioContext = new AudioContextCtor();
-      void startGeminiLive(session, playbackContext);
+      // Gemini Live cannot use the app's designed voices. The transcript + TTS
+      // route keeps agent replies on the same selected speaker as Voice/Video.
+      startFallbackVoice(session);
     } catch (error) {
       stopLiveVoice();
       notify(error instanceof Error ? error.message : 'Live audio is unavailable.', 'error');
@@ -2069,7 +2064,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                   disabled={!liveVoiceEnabled && loading}
                   className={`px-3 py-2 rounded-xl border text-xs font-bold disabled:opacity-50 ${liveVoiceEnabled ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white/70 dark:bg-slate-800/70 border-brand-200 text-brand-600'}`}
                 >
-                  {language === 'km' ? 'សន្ទនាសំឡេងផ្ទាល់' : 'Live Voice'} {liveVoiceEnabled ? (language === 'km' ? 'បើក' : 'On') : (language === 'km' ? 'បិទ' : 'Off')}
+                  {language === 'km' ? 'សន្ទនាសំឡេង' : 'Voice Chat'} {liveVoiceEnabled ? (language === 'km' ? 'បើក' : 'On') : (language === 'km' ? 'បិទ' : 'Off')}
                 </button>
               )}
               {micSupported && (
@@ -2115,7 +2110,11 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             </div>
             {liveVoiceEnabled && (
               <p className="text-xs font-medium text-brand-600 dark:text-brand-300" role="status">
-                {voiceTransport === 'fallback'
+                {voiceTransport === 'fallback' && !voiceConnectionError
+                  ? (language === 'km'
+                    ? 'សន្ទនាកំពុងប្រើសំឡេងប្រុស ឬស្រីដែលអ្នកបានជ្រើសរើស។ ចុចម្ដងទៀតដើម្បីបញ្ចប់។'
+                    : 'Voice chat is using your selected speaker. Press again to end the call.')
+                  : voiceTransport === 'fallback'
                   ? (language === 'km'
                     ? 'កំពុងប្រើសំឡេងបម្រុង ដែលឆ្លើយយឺតជាង Live។ បិទហើយបើកម្តងទៀតដើម្បីសាកភ្ជាប់ Live។'
                     : 'Using slower backup voice. Turn Live Voice off and on to retry the realtime connection.')

@@ -15,6 +15,7 @@ import { createKhmerNarration, generateKhmerConversationSpeech, generateKhmerSpe
 import { generateLongKhmerSpeech } from './_longKhmerSpeech.js';
 import { createGeminiLiveEphemeralToken } from './_geminiLive.js';
 import { generateGeminiSpeech } from './_geminiSpeech.js';
+import { generateDesignedKhmerSpeech, isDesignedKhmerSpeechConfigured } from './_designedKhmerSpeech.js';
 import { liveVoiceLanguageInstruction } from './_liveVoiceInstruction.js';
 import { preparePlanVideoSpeech } from './_videoSpeech.js';
 import { startKhmerVideoJob } from './_khmerVideo.js';
@@ -3323,6 +3324,14 @@ Return ONLY a single valid JSON object with this exact structure:
       // Falls back to the previously-default gpt-audio-mini path, then (Khmer only)
       // to the Google Translate voice, if each preceding tier fails.
       try {
+        if (isDesignedKhmerSpeechConfigured()) {
+          try {
+            const audio = await generateDesignedKhmerSpeech({ input, voice: isMaleVoice ? 'Male' : 'Female', performanceStyle, deliveryStyle });
+            return res.status(200).json(audio);
+          } catch (designedError) {
+            console.warn('Designed voice unavailable; trying a prebuilt voice:', designedError?.message);
+          }
+        }
         // The AI Agent's conversation TTS always uses the Aoede/Achird pair
         // (picked by ear against the alternatives), regardless of the persona
         // voice name -- other callers keep the existing Kore/Puck mapping.

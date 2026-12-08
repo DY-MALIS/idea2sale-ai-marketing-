@@ -57,4 +57,16 @@ describe('designed Cambodian Khmer speech', () => {
     expect(style).toContain('brisk pace');
     expect(style.length).toBeLessThanOrEqual(160);
   });
+
+  it('uses natural English guidance with the same female voice when the script is English', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'test-key');
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: oneSecondWav().toString('base64') }] }],
+    }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await generateDesignedKhmerSpeech({ input: 'Hello, welcome!', voice: 'Female' });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.generation_config.speech_config[0].voice).toBe('voice_q7mab84kw5w8');
+    expect(body.input[0].content[0].annotations[0].style).toContain('natural English');
+  });
 });
