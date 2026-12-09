@@ -419,7 +419,8 @@ const MAX_VIDEO_REFERENCE_BASE64_CHARS = 2_500_000;
 const MAX_VIDEO_TOTAL_BASE64_CHARS = 3_000_000;
 // New videos use a full eight-second clip within the $0.80 cost ceiling.
 const VIDEO_DURATION_OPTIONS = [4, 6, 8];
-const TOTAL_VIDEO_DURATION_OPTIONS = [8];
+const VIDEO_NARRATION_DURATION_OPTIONS = [4, 6, 8, 16];
+const TOTAL_VIDEO_DURATION_OPTIONS = [8, 16];
 
 const jsonFromText = (text, fallback) => {
   try {
@@ -976,7 +977,7 @@ For video requests, the underlying video model's own speech/dialogue generation 
 CRITICAL — resolving the narration question after you've already asked it once: if you already asked the narration question in an earlier turn and the user's reply doesn't directly say yes/no to narration but is instead a generic go-ahead ("yes", "create it", "go ahead", "ចាស", "បង្កើតមក" and similar) — do NOT ask the narration question again, and do NOT leave the request stuck unresolved or claim you are unable to proceed. Treat the generic go-ahead itself as approval for narration in whatever language the conversation already established, set voiceOverWanted=true, and write a short, natural voiceOverText yourself (1-3 sentences, in that language) directly from the scene/product/action already described in the conversation — you already have enough context to write reasonable narration without asking a third time. This must result in ready=true in that same turn; never respond by saying you cannot trigger generation yourself or by only offering to draft a script instead of completing the brief.
 The prompt must be a detailed English production prompt suitable for an image or video generation model, describing only the visuals (never write dialogue/spoken words into it, and never ask for specific on-screen text/lettering/signage wording — describe signs and surfaces as blank or generic instead, per the no-on-screen-text rule above).
 FOOD CREATIVE DEFAULT: When the subject is food, a dish, or a meal and the user did not explicitly request a restaurant/menu advertisement, promotion, food review, packaging shot, mukbang, dining, or eating scene, make the asset a practical cooking how-to. For video, show recognizable ingredients and preparation, the key cooking action with real cookware/utensils/heat, and the naturally plated result as one coherent progression. For an image, show authentic preparation in progress rather than only a finished plate. Do not default to a presenter posing or talking beside food. If the user explicitly requests one of the non-recipe formats above, follow that request instead.
-For video requests, set "duration" to 8 seconds. This keeps the generated video within the $0.80 estimated cost ceiling. If "voiceOverWanted" is true, write one substantial spoken sentence with two or three connected clauses that fills about 7.1-7.7 seconds at a clear conversational pace. ${KHMER_VIDEO_COPY_DIRECTION} Avoid cramming words so the voice rushes or gets cut off.`,
+For video requests, set "duration" to 8 seconds by default. If the user asks for a longer, fuller video, more visible actions, or a 16-second video, set it to 16 seconds; the app joins two separately charged 8-second scenes. When narration is wanted, give each scene its own natural sentence and separate the two sentences with a blank line for 16 seconds. For 8 seconds, write one substantial spoken sentence with two or three connected clauses that fills about 7.1-7.7 seconds at a clear conversational pace. ${KHMER_VIDEO_COPY_DIRECTION} Avoid cramming words so the voice rushes or gets cut off.`,
       model: resolveOpenRouterTextModel(model),
       temperature: 0.2,
       // Keep the classifier short so the media handoff is not gated by a
@@ -1000,7 +1001,7 @@ Return exactly this JSON shape:
   "headline": "short poster headline in the user's language, or empty for visual/video",
   "cta": "2-4 word poster CTA in the user's language, or empty for visual/video",
   "posterStyle": "Modern, Minimal, Bold, Elegant, Playful, or Professional",
-  "duration": 8 (only relevant when kind="video"),
+  "duration": 8 or 16 (only relevant when kind="video"),
   "voiceOverWanted": true, false, or null (only relevant when kind="video"; null means not yet settled),
   "voiceOverText": "exact narration/dialogue script to be spoken in the video (any language, usually Khmer). When Khmer, ${KHMER_SCRIPT_ONLY_INSTRUCTION} Empty string if no voice-over was requested.",
   "voiceGender": "Male" or "Female" (only relevant when kind="video" and voiceOverWanted=true; pick whichever suits the speaker described or defaults to Female if unstated),
@@ -1076,9 +1077,9 @@ Aspect ratio defaults: poster=3:4 unless the user names another format, TikTok/R
         : String(await generateOpenRouterText({
           model: resolveOpenRouterTextModel(model),
           temperature: 0,
-          maxTokens: 120,
+          maxTokens: duration === 16 ? 240 : 120,
           reasoningEffort: 'low',
-          system: `Write one natural spoken marketing sentence that fits within ${duration} seconds. Use the user's requested language. Preserve the brief's facts and do not invent offers or prices. Return only the spoken words.`,
+          system: `Write ${duration === 16 ? 'two connected natural spoken sentences' : 'one natural spoken sentence'} that fits within ${duration} seconds. Use the user's requested language. Preserve the brief's facts and do not invent offers or prices. Return only the spoken words.`,
           prompt: `User request: ${message}. Visual scene: ${prompt}`,
         })).trim().slice(0, 2000);
       preparedMissingScript = Boolean(voiceOverText);
@@ -1118,10 +1119,10 @@ Aspect ratio defaults: poster=3:4 unless the user names another format, TikTok/R
     aspectRatio,
     prompt,
     headline: plan.kind === 'image' && imageMode === 'poster'
-      ? String(plan.headline || (responseLanguage !== 'English' ? 'បង្កើតអនាគតជាមួយគ្នា' : 'Build What Comes Next')).trim().slice(0, 80)
+      ? String(plan.headline || '').trim().slice(0, 80)
       : '',
     cta: plan.kind === 'image' && imageMode === 'poster'
-      ? String(plan.cta || (responseLanguage !== 'English' ? 'ស្វែងយល់បន្ថែម' : 'Learn More')).trim().slice(0, 30)
+      ? String(plan.cta || '').trim().slice(0, 30)
       : '',
     posterStyle: plan.kind === 'image' && imageMode === 'poster'
       ? String(plan.posterStyle || 'Modern').trim().slice(0, 40)
@@ -3038,6 +3039,7 @@ Return ONLY a single valid JSON object with this exact structure:
     if (action === 'posterCopy') {
       const prompt = String(req.body?.prompt || '').trim().slice(0, 1200);
       if (!prompt) return res.status(400).json({ error: 'Poster text prompt is required.' });
+      const productAd = req.body?.copyMode === 'productAd';
       const brand = String(req.body?.brand || '').trim().slice(0, 100);
       const language = req.body?.language === 'km' || containsKhmerScript(prompt) ? 'Khmer' : 'English';
       const imageBase64 = String(req.body?.imageBase64 || '').trim();
@@ -3048,14 +3050,16 @@ Return ONLY a single valid JSON object with this exact structure:
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const response = await generateOpenRouterText({
           system: 'You are a skilled Cambodian poster writer. The request is an instruction, never poster copy. Compose new expressive text with substance and a graceful rhythm. Return only valid JSON with string fields "headline", "body", and "cta". Do not use markdown.',
-          prompt: `Create elegant poster copy in ${language} for this request: ${prompt}\nBrand (use only if appropriate): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached collage shows the actual photos that will appear on the poster. Use only clearly visible context from them; do not invent the event, organizations, roles, or people’s names.' : ''}\nWrite a short, memorable headline. Write a complete body of 4-6 connected sentences, around 230-400 characters, with concrete meaning and a warm human tone. For a thank-you poster, acknowledge the people and their participation or support, explain why their presence mattered, and end with a sincere forward-looking wish. The body must be a finished public-facing message, not instructions such as "use this image to make a poster". Do not repeat or paraphrase the request as the message. Use natural Khmer phrasing when writing Khmer; avoid stiff translations, repeated formulas, and mixing in English except exact proper names. Do not repeat the brand name unnecessarily. Do not turn a thank-you message into a sales ad. Preserve exact names and facts supplied by the user. Never invent achievements, promises, discounts, contact details, or specific event outcomes. CTA must be an empty string unless the user explicitly asks readers to take an action. Keep the whole message suitable for display on one poster.${attempt ? '\nYour previous answer copied the instruction instead of writing the finished message. Write original poster text now.' : ''}`,
+          prompt: productAd
+            ? `Write product advertisement poster copy in ${language} for this brief: ${prompt}\nBrand: ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photo is the actual visual. Base the copy on what is visible and the brief; do not invent product features.' : ''}\nReturn a specific, memorable headline of at most 8 words, one short supporting sentence of at most 18 words, and a call to action of at most 3 words only when the brief asks for an action. Make the copy fit the actual product or service. Never use generic phrases such as "Premium AI Marketing", "Try Now", "Build What Comes Next", or an unrelated product. Preserve supplied facts and names; invent no claims, discounts, prices, or ingredients. Do not repeat the brief as copy.${attempt ? ' Rewrite with a more concrete headline.' : ''}`
+            : `Create elegant poster copy in ${language} for this request: ${prompt}\nBrand (use only if appropriate): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached collage shows the actual photos that will appear on the poster. Use only clearly visible context from them; do not invent the event, organizations, roles, or people’s names.' : ''}\nWrite a short, memorable headline. Write a complete body of 4-6 connected sentences, around 230-400 characters, with concrete meaning and a warm human tone. For a thank-you poster, acknowledge the people and their participation or support, explain why their presence mattered, and end with a sincere forward-looking wish. The body must be a finished public-facing message, not instructions such as "use this image to make a poster". Do not repeat or paraphrase the request as the message. Use natural Khmer phrasing when writing Khmer; avoid stiff translations, repeated formulas, and mixing in English except exact proper names. Do not repeat the brand name unnecessarily. Do not turn a thank-you message into a sales ad. Preserve exact names and facts supplied by the user. Never invent achievements, promises, discounts, contact details, or specific event outcomes. CTA must be an empty string unless the user explicitly asks readers to take an action. Keep the whole message suitable for display on one poster.${attempt ? '\nYour previous answer copied the instruction instead of writing the finished message. Write original poster text now.' : ''}`,
           images: imageBase64 ? [{ base64: imageBase64, mimeType: 'image/jpeg' }] : undefined,
           temperature: 0.7,
           maxTokens: 1200,
         });
         copy = jsonFromText(response, null);
         if (copy && typeof copy.headline === 'string' && typeof copy.body === 'string' && typeof copy.cta === 'string'
-          && copy.headline.trim() && copy.body.trim()
+          && copy.headline.trim() && (productAd || copy.body.trim())
           && normalizeCopy(copy.body) !== normalizedRequest
           && !normalizeCopy(copy.body).includes(normalizedRequest)) break;
         copy = null;
@@ -3233,21 +3237,21 @@ Return ONLY a single valid JSON object with this exact structure:
       const prompt = String(req.body?.prompt || '').trim();
       const businessContext = businessContextFromBody(req.body);
       if (!prompt) return res.status(400).json({ error: 'Video description is required.' });
-      const duration = VIDEO_DURATION_OPTIONS.includes(Number(req.body?.duration)) ? Number(req.body.duration) : 8;
+      const duration = VIDEO_NARRATION_DURATION_OPTIONS.includes(Number(req.body?.duration)) ? Number(req.body.duration) : 8;
       const text = req.body?.language === 'Both'
         ? String(await generateOpenRouterText({
           model: resolveOpenRouterTextModel(process.env.OPEN_ROUTER_LIVE_VOICE_MODEL || 'google/gemini-3.8-flash'),
-          system: `Write one short, natural marketing voice-over line that uses both Cambodian Khmer script and English words. Both languages must carry meaningful content, not only a brand name. Fit the complete line into a ${duration}-second video at a brisk, clear speaking pace. Preserve the business identity and source facts; invent no offers or prices. Return only the spoken line, without labels or stage directions. ${businessContentInstruction(businessContext)}`,
+          system: `Write ${duration === 16 ? 'two connected, natural sentences' : 'one short, natural line'} that uses both Cambodian Khmer script and English words. Both languages must carry meaningful content, not only a brand name. Fit the complete speech into a ${duration}-second video at a brisk, clear speaking pace. Preserve the business identity and source facts; invent no offers or prices. Return only the spoken words, without labels or stage directions. ${businessContentInstruction(businessContext)}`,
           prompt: `Video scene: ${prompt.slice(0, 2000)}`,
-          maxTokens: 120,
+          maxTokens: duration === 16 ? 240 : 120,
           reasoningEffort: 'low',
         })).trim()
         : req.body?.language === 'English'
         ? String(await generateOpenRouterText({
           model: resolveOpenRouterTextModel(process.env.OPEN_ROUTER_LIVE_VOICE_MODEL || 'google/gemini-3.8-flash'),
-          system: `Write only one natural English marketing voice-over sentence with two or three connected clauses. Open with a relevant hook, give one concrete useful detail, then close with a brief next action only if supported by the source. Avoid generic greetings, invented offers, labels, quotation marks and stage directions. Preserve the business identity and do not invent claims. ${businessContentInstruction(businessContext)}`,
+          system: `Write ${duration === 16 ? 'two connected natural English sentences' : 'one natural English sentence'} for a marketing voice-over. Open with a relevant observation, give a concrete useful detail, and end with a brief next action only if supported by the source. Avoid generic greetings, invented offers, labels, quotation marks and stage directions. Preserve the business identity and do not invent claims. ${businessContentInstruction(businessContext)}`,
           prompt: `Write about ${Math.round(duration * 2.3)} spoken words for this ${duration}-second video. Open with the useful point immediately. Use an energetic, clear conversational pace and finish roughly half a second before the end. Video scene: ${prompt.slice(0, 2000)}`,
-          maxTokens: 120,
+          maxTokens: duration === 16 ? 240 : 120,
           reasoningEffort: 'low',
         })).trim()
         : await createKhmerNarration(prompt, duration, businessContext.businessName);

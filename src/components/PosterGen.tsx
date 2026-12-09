@@ -584,7 +584,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const { user, isDemoMode } = useAuth();
   const { notify, ToastHost } = useToast();
   const [activeTool, setActiveTool] = useState<ToolType>('poster');
-  const [posterPrompt, setPosterPrompt] = useState('A candid premium lifestyle photograph in a Cambodian cafe: a friendly Cambodian woman serves a fresh pastry and a ceramic cup of coffee to a customer at a wooden table. Capture her natural smile and authentic hands, warm window daylight, realistic shadows and food texture, detailed cafe background, elegant commercial composition, sharp real-camera quality.');
+  const [posterPrompt, setPosterPrompt] = useState('');
   const [visualPrompt, setVisualPrompt] = useState('');
   const [posterPromptFromBuilder, setPosterPromptFromBuilder] = useState(false);
   const [visualPromptFromBuilder, setVisualPromptFromBuilder] = useState(false);
@@ -594,10 +594,10 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const [visualStyle, setVisualStyle] = useState<VisualStyle>('product-photo');
   const [visualAspectRatio, setVisualAspectRatio] = useState<'1:1' | '9:16' | '16:9'>('1:1');
   const [posterDetails, setPosterDetails] = useState({
-    brand: 'aime.angkorgate',
-    headline: 'Premium AI Marketing',
+    brand: '',
+    headline: '',
     body: '',
-    cta: 'Try Now',
+    cta: '',
     style: 'Modern'
   });
   const [loading, setLoading] = useState(false);
@@ -824,15 +824,16 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     }
   };
 
-  const writePosterCopy = async (prompt: string, imageBase64?: string): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
+  const writePosterCopy = async (prompt: string, imageBase64?: string, productAd = false): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
     const copyResponse = await fetchImageGenerate({
       action: 'posterCopy', prompt, language,
       brand: posterDetails.brand,
       imageBase64,
+      ...(productAd ? { copyMode: 'productAd' } : {}),
     });
     const copy = await copyResponse.json().catch(() => ({}));
     if (!copyResponse.ok) throw new Error(copy.error || 'Could not create poster text.');
-    if (!copy.headline?.trim() || !copy.body?.trim()) throw new Error('AI did not write complete poster text. Please try again.');
+    if (!copy.headline?.trim() || (!productAd && !copy.body?.trim())) throw new Error('AI did not write complete poster text. Please try again.');
     return { headline: copy.headline, body: copy.body, cta: copy.cta || '' };
   };
 
@@ -864,7 +865,8 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     setGeneratedImage(null);
     try {
       const businessContext = await getLatestBusinessBranding(user, isDemoMode);
-      const requestedPrompt = options.prompt?.trim() || posterTextPrompt.trim() || posterPrompt.trim();
+      const requestedPrompt = options.prompt?.trim() || posterTextPrompt.trim() || posterPrompt.trim()
+        || businessContext.keyOffer || businessContext.businessDescription;
       let requestedDetails: PosterDetails = { ...posterDetails, ...options.details };
       const selectedPhotos = options.useUploadedPhoto === false ? [] : posterPhotos;
       let baseImage = selectedPhotos.length
@@ -876,7 +878,13 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         setPosterDetails(requestedDetails);
         lastWrittenPosterPromptRef.current = posterTextPrompt.trim();
       }
-      const effectiveBrand = businessContext.businessName || requestedDetails.brand;
+      if (!requestedDetails.headline.trim()) {
+        if (!requestedPrompt && !baseImage) throw new Error('Describe the product or upload a product photo first.');
+        const copy = await writePosterCopy(requestedPrompt || 'Write a short headline for the uploaded product photo.', baseImage ? baseImage.split(',')[1] : undefined, true);
+        requestedDetails = { ...requestedDetails, headline: copy.headline, body: requestedDetails.body || copy.body, cta: requestedDetails.cta || copy.cta };
+        setPosterDetails(requestedDetails);
+      }
+      const effectiveBrand = requestedDetails.brand || businessContext.businessName;
       const visualDescription = baseImage ? requestedPrompt : await expandCreativeBrief({
         brief: requestedPrompt,
         mode: 'poster',
@@ -910,9 +918,9 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
           : posterLayout === 'campaign'
             ? 'Keep the hero product large in the center and lower two-thirds, with contextual elements creating depth and movement around it; leave a quieter upper-left area for real typography added afterward. Make it read like a polished social product campaign at thumbnail size.'
             : 'Keep the important subject within the central 80% for a smaller rounded photo frame.';
-      const fullPrompt = `Create the visual background for a professionally designed marketing poster for a brand named "${effectiveBrand}".${headlineNote}${ctaNote}${styleNote}
+      const fullPrompt = `Create the visual background for a professionally designed marketing poster${effectiveBrand ? ` for the brand "${effectiveBrand}"` : ''}.${headlineNote}${ctaNote}${styleNote}
       Visual description: ${visualDescription}.
-      ${sceneDirection} ${layoutDirection} The app renders the headline and call-to-action itself, so do not paint text or poster typography inside the image.
+      ${sceneDirection} ${layoutDirection} Make the product or service described in the visual description immediately recognizable. Every visible prop must support that subject. Do not replace it with a generic box, unrelated food, or a stock lifestyle scene. The app renders the headline and call-to-action itself, so do not paint text or poster typography inside the image.
 
       CRITICAL INSTRUCTION:
       - The current UI language is: ${language === 'km' ? 'Khmer' : 'English'}.
@@ -1018,9 +1026,9 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     setActiveTool(isPosterRequest ? 'poster' : 'visual');
     if (isPosterRequest) {
       const automatedDetails: Partial<PosterDetails> = {
-        headline: automationRequest.headline?.trim() || (language === 'km' ? 'បង្កើតអនាគតជាមួយគ្នា' : 'Build What Comes Next'),
+        headline: automationRequest.headline?.trim() || '',
         body: '',
-        cta: automationRequest.cta?.trim() || (language === 'km' ? 'ស្វែងយល់បន្ថែម' : 'Learn More'),
+        cta: automationRequest.cta?.trim() || '',
         style: automationRequest.posterStyle?.trim() || 'Modern',
       };
       setPosterPrompt(automationRequest.prompt);
@@ -1389,7 +1397,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
               }}
               disabled={loading || isWritingPosterCopy || isReadingPosterPhoto || (activeTool === 'visual'
                 ? !visualPrompt.trim() && !visualReference
-                : !posterDetails.brand.trim() || (!posterTextPrompt.trim() && !posterDetails.headline.trim() && !posterDetails.body.trim()))}
+                : !posterTextPrompt.trim() && !posterPrompt.trim() && !posterPhotos.length && !posterDetails.headline.trim() && !posterDetails.body.trim())}
               className="w-full bg-gradient-to-r from-brand-600 to-crab-shell hover:from-brand-700 hover:to-crab-shell/90 text-white font-bold py-5 rounded-2xl flex items-center justify-center gap-3 transition-all shadow-xl shadow-brand-500/20"
             >
               {loading ? <Loader2 className="animate-spin" /> : posterPhotos.length && activeTool === 'poster' ? <ImageIcon size={22} /> : <Sparkles size={22} />}

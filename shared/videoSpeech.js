@@ -7,7 +7,7 @@ export const wantsSilentVideo = (prompt = '') => /\b(?:silent|no (?:speech|voice
 // exact drift is what let two of these keep leaving English loanwords unspelled
 // after the first one was fixed.
 export const KHMER_SCRIPT_ONLY_INSTRUCTION = 'Write every word in Khmer script only -- spell out any English word, abbreviation or number phonetically in Khmer letters (for example AI as "អេ អាយ") instead of leaving Latin letters, because the Khmer-only text-to-speech voice cannot read Latin script and will switch languages mid-sentence on any word left unspelled.';
-export const KHMER_VIDEO_COPY_DIRECTION = 'Start with a specific, attention-grabbing question or observation tied to the topic; then give one concrete benefit, useful fact or practical step; end with a brief natural next action only when the source supports it. Avoid generic greetings, vague praise, invented offers, and repeating the same idea. For cooking videos, explain a real cooking step instead of a sales call to action.';
+export const KHMER_VIDEO_COPY_DIRECTION = 'Sound like a Cambodian person explaining something useful to a friend. Start with a specific observation or practical action from the scene, then add one concrete detail the viewer can see or use. Let the final words follow naturally from that detail; do not force a sales call to action. Use familiar spoken Khmer, not translated marketing phrases, generic greetings, vague praise, invented offers or repeated ideas. For cooking videos, explain a real cooking step rather than selling the food.';
 
 export function isKhmerOnlyNarration(value) {
   const script = String(value || '').trim();
@@ -72,6 +72,21 @@ export async function preserveKhmerDuringTranslation(prompt, translate) {
 
 export function splitKhmerScript(text, durations) {
   if (!durations.length || durations.some(d => ![4, 6, 8].includes(d))) throw new Error('Invalid speech segment durations.');
+  const sceneLines = String(text).trim().split(/\n\s*\n/u).map((line) => line.trim()).filter(Boolean);
+  if (durations.length > 1 && sceneLines.length === durations.length) return sceneLines;
+  if (durations.length === 2) {
+    const sentences = String(text).trim().match(/[^។!?]+[។!?]?/gu)?.map((line) => line.trim()).filter(Boolean) || [];
+    if (sentences.length > 1) {
+      const halfway = String(text).trim().length / 2;
+      let bestIndex = 1;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      for (let index = 1; index < sentences.length; index += 1) {
+        const distance = Math.abs(sentences.slice(0, index).join(' ').length - halfway);
+        if (distance < bestDistance) { bestDistance = distance; bestIndex = index; }
+      }
+      return [sentences.slice(0, bestIndex).join(' '), sentences.slice(bestIndex).join(' ')];
+    }
+  }
   const tokens = [...new Intl.Segmenter('km', { granularity: 'word' }).segment(text.trim())].map(s => s.segment);
   const lines = durations.map(() => '');
   let index = 0;
