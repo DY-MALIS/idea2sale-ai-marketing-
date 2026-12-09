@@ -23,6 +23,7 @@ import HistoryPanel from './HistoryPanel';
 import PromptBuilder from './PromptBuilder';
 import { expandCreativeBrief } from '../lib/creativeBrief';
 import { optimizedImageDataUrl } from '../lib/imageUpload';
+import { imageEditScopeForPrompt, isAppreciationPoster } from '../../shared/posterIntent.js';
 
 const LOGO_MARGIN_RATIO = 0.045;
 const LOGO_WIDTH_RATIO = 0.12;
@@ -279,7 +280,7 @@ const overlayPosterText = async (baseDataUrl: string, headline: string, body: st
           const margin = Math.round(w * 0.055);
           ctx.font = `500 ${Math.round(w * 0.033)}px ${posterFontFamily(bodyText)}`;
           const estimatedBodyLines = wrapCanvasText(ctx, bodyText, w - margin * 2).length;
-          const messageHeight = Math.max(520, Math.min(900,
+          const messageHeight = Math.max(360, Math.min(720,
             estimatedBodyLines * Math.round(w * 0.05) + (ctaText ? 120 : 45) + margin * 2));
           const photoHeight = h - messageHeight;
           const theme = layout === 'fresh'
@@ -572,6 +573,7 @@ interface PosterGenerationOptions {
   aspectRatio?: string;
   look?: string;
   useUploadedPhoto?: boolean;
+  refreshCopy?: boolean;
 }
 
 interface PosterGenProps {
@@ -674,6 +676,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       setActiveTool('poster');
       setPosterPhotos([]);
       if (typeof payload.posterPrompt === 'string') setPosterPrompt(payload.posterPrompt);
+      if (typeof payload.posterTextPrompt === 'string') setPosterTextPrompt(payload.posterTextPrompt);
       setPosterPromptFromBuilder(false);
       setPosterPromptLook('photo');
       if (POSTER_LAYOUTS.some((layout) => layout.id === payload.posterLayout)) setPosterLayout(payload.posterLayout as PosterLayout);
@@ -878,17 +881,17 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     if (loading || isRefining) return;
     const profileVersion = profileVersionRef.current;
     setLoading(true);
-    setGeneratedImage(null);
     try {
       const businessContext = await getLatestBusinessBranding(user, isDemoMode);
       const requestedPrompt = options.prompt?.trim() || posterTextPrompt.trim() || posterPrompt.trim()
         || businessContext.keyOffer || businessContext.businessDescription;
+      const appreciationPoster = isAppreciationPoster(`${requestedPrompt} ${posterTextPrompt}`);
       let requestedDetails: PosterDetails = { ...posterDetails, ...options.details };
       const selectedPhotos = options.useUploadedPhoto === false ? [] : posterPhotos;
       let baseImage = selectedPhotos.length
         ? await composePosterPhotos(selectedPhotos, Boolean(posterTextPrompt.trim() || requestedDetails.body.trim()))
         : '';
-      if (posterTextPrompt.trim() && lastWrittenPosterPromptRef.current !== posterTextPrompt.trim()) {
+      if (posterTextPrompt.trim() && (options.refreshCopy || lastWrittenPosterPromptRef.current !== posterTextPrompt.trim())) {
         const copy = await writePosterCopy(posterTextPrompt.trim(), baseImage ? baseImage.split(',')[1] : undefined);
         requestedDetails = { ...requestedDetails, ...copy };
         setPosterDetails(requestedDetails);
@@ -901,7 +904,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         setPosterDetails(requestedDetails);
       }
       const effectiveBrand = requestedDetails.brand || businessContext.businessName;
-      const visualDescription = baseImage ? requestedPrompt : await expandCreativeBrief({
+      const visualDescription = baseImage || appreciationPoster ? requestedPrompt : await expandCreativeBrief({
         brief: requestedPrompt,
         mode: 'poster',
         look: options.look || requestedDetails.style,
@@ -920,23 +923,27 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       const selectedLook = options.look || (posterPromptFromBuilder ? posterPromptLook : imageLookForStyle(requestedDetails.style));
       const illustratedPoster = selectedLook === 'render3d' || selectedLook === 'illustration';
       const styleNote = options.prompt || posterPromptFromBuilder ? '' : ` Style: ${requestedDetails.style}.`;
-      const sceneDirection = selectedLook === 'futuristic'
+      const sceneDirection = appreciationPoster
+        ? 'Create a sincere, photo-real editorial scene of the people the request thanks, together in a believable shared gathering or collaborative moment. The visible action must communicate participation and appreciation. If the request mentions participants or supporters, show several people interacting naturally rather than a cashier handing a drink to one customer. Do not invent a specific venue, event name, achievement, or recognizable person. Avoid a generic cafe sale, product hero shot, or unrelated business scene unless the user specifically requests it.'
+        : selectedLook === 'futuristic'
         ? 'Create a cinematic high-tech campaign scene with a modern Cambodian workplace, dusk city light, glowing blue holographic interfaces and warm orange accents. Keep the requested people and products large and in focus.'
         : selectedLook === 'keyvisual'
           ? 'Create a striking cinematic commercial key visual with a large hero subject, rich color, dramatic depth and premium lighting.'
           : illustratedPoster
             ? 'Follow the selected illustration or 3D cartoon style with one clear focal subject.'
             : 'Compose a premium real-camera product advertisement with the exact product as the unmistakable hero, large and sharply focused. Use believable ingredient or lifestyle details around it, layered foreground and background depth, beautifully shaped light, realistic surfaces and rich color. Keep packaging, brand colors and label details faithful to any uploaded product photo.';
-      const layoutDirection = posterLayout === 'editorial'
+      const layoutDirection = appreciationPoster
+        ? 'Keep faces and genuine group interaction prominent in the middle of the frame; leave the upper-left area quiet for a short headline that the app draws afterward.'
+        : posterLayout === 'editorial'
         ? 'Place the main person or product in the right half; the left side stays visually simple for real typography added afterward.'
         : posterLayout === 'fresh'
           ? 'Keep the main product or scene large in the center and lower half, with clean light color around it.'
           : posterLayout === 'campaign'
             ? 'Keep the hero product large in the center and lower two-thirds, with contextual elements creating depth and movement around it; leave a quieter upper-left area for real typography added afterward. Make it read like a polished social product campaign at thumbnail size.'
             : 'Keep the important subject within the central 80% for a smaller rounded photo frame.';
-      const fullPrompt = `Create the visual background for a professionally designed marketing poster${effectiveBrand ? ` for the brand "${effectiveBrand}"` : ''}.${headlineNote}${ctaNote}${styleNote}
+      const fullPrompt = `Create the visual background for a professionally designed ${appreciationPoster ? 'appreciation or thank-you' : 'marketing'} poster${effectiveBrand && !appreciationPoster ? ` for the brand "${effectiveBrand}"` : ''}.${headlineNote}${ctaNote}${styleNote}
       Visual description: ${visualDescription}.
-      ${sceneDirection} ${layoutDirection} Make the product or service described in the visual description immediately recognizable. Every visible prop must support that subject. Do not replace it with a generic box, unrelated food, or a stock lifestyle scene. The app renders the headline and call-to-action itself, so do not paint text or poster typography inside the image.
+      ${sceneDirection} ${layoutDirection} ${appreciationPoster ? 'Show the people or gathering named in the request. Every visible detail must support that occasion; do not insert a product transaction or unrelated customer-service action.' : 'Make the product or service described in the visual description immediately recognizable. Every visible prop must support that subject. Do not replace it with a generic box, unrelated food, or a stock lifestyle scene.'} The app renders the headline and call-to-action itself, so do not paint text or poster typography inside the image.
 
       CRITICAL INSTRUCTION:
       - The current UI language is: ${language === 'km' ? 'Khmer' : 'English'}.
@@ -994,7 +1001,6 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     const aspectRatio = typeof aspectRatioOverride === 'string' ? aspectRatioOverride : visualAspectRatio;
     if (!prompt && !visualReference) return;
     setLoading(true);
-    setGeneratedImage(null);
     try {
       const businessContext = await getLatestBusinessBranding(user, isDemoMode);
       const style = VISUAL_STYLES.find((option) => option.id === visualStyle) || VISUAL_STYLES[0];
@@ -1108,6 +1114,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       if (referenceImage.length > 3_000_000) throw new Error('This image is too large to edit.');
       const response = await fetchImageGenerate({
         action: 'imageRefine', prompt: instruction, referenceImage,
+        editScope: imageEditScopeForPrompt(instruction),
         aspectRatio: generatedTool === 'poster' ? '3:4' : visualAspectRatio,
       });
       const data = await response.json();
@@ -1507,7 +1514,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                 </div>
               )}
 
-              {loading && (
+              {loading && !generatedImage && (
                 <div className="flex-1 flex flex-col items-center justify-center space-y-6">
                   <div className="relative">
                     <div className="w-20 h-20 border-4 border-brand-100 border-t-brand-600 rounded-full animate-spin" />
@@ -1567,6 +1574,15 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                   {isRefining && <p className="mt-2 text-xs text-brand-600" role="status">{language === 'km' ? 'កំពុងកែរូបភាព… រូបបច្ចុប្បន្ននៅតែអាចមើលបាន។' : 'Editing… Your current image stays available.'}</p>}
                 </section>
               )}
+
+              {generatedImage && generatedTool === 'poster' && posterTextPrompt.trim() && (
+                <button type="button" onClick={() => void handleGeneratePoster({ refreshCopy: true })} disabled={loading || isRefining}
+                  className="mt-3 self-start rounded-xl border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-slate-600 dark:text-brand-300">
+                  {language === 'km' ? 'បង្កើត Poster នេះឡើងវិញតាមសំណើ' : 'Redo this poster from my request'}
+                </button>
+              )}
+
+              {loading && generatedImage && <p className="mt-3 text-sm text-brand-600" role="status">{language === 'km' ? 'កំពុងបង្កើតកំណែថ្មី… រូបមុននៅតែបង្ហាញ។' : 'Creating a new version… The previous image stays visible.'}</p>}
 
               {generatedImage && (
                 <div className="mt-6 flex gap-4">
