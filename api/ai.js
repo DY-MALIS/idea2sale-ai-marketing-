@@ -49,6 +49,7 @@ import { ensureVideoImageDataUrl } from './_videoReferenceImage.js';
 import { buildPhotoVideoPlanPrompt, parsePhotoVideoPlan } from './_photoVideoPlan.js';
 import { isVideoImagePrivacyRejection } from './_videoImageRejection.js';
 import { foodPreparationGuidance } from '../shared/foodCreativeGuidance.js';
+import { imageEditScopeForPrompt } from '../shared/posterIntent.js';
 import { billingCategoryForAction, videoCreditCost } from '../shared/billingPlans.js';
 import { billingEnabled, billingDenial, recordBillingUsage } from './_billing.js';
 
@@ -3053,7 +3054,7 @@ Return ONLY a single valid JSON object with this exact structure:
           system: 'You are a skilled Cambodian poster writer. The request is an instruction, never poster copy. Compose new expressive text with substance and a graceful rhythm. Return only valid JSON with string fields "headline", "body", and "cta". Do not use markdown.',
           prompt: productAd
             ? `Write product advertisement poster copy in ${language} for this brief: ${prompt}\nBrand: ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photo is the actual visual. Base the copy on what is visible and the brief; do not invent product features.' : ''}\nReturn a specific, memorable headline of at most 8 words, one short supporting sentence of at most 18 words, and a call to action of at most 3 words only when the brief asks for an action. Make the copy fit the actual product or service. Never use generic phrases such as "Premium AI Marketing", "Try Now", "Build What Comes Next", or an unrelated product. Preserve supplied facts and names; invent no claims, discounts, prices, or ingredients. Do not repeat the brief as copy.${attempt ? ' Rewrite with a more concrete headline.' : ''}`
-            : `Create elegant poster copy in ${language} for this request: ${prompt}\nBrand (use only if appropriate): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached collage shows the actual photos that will appear on the poster. Use only clearly visible context from them; do not invent the event, organizations, roles, or people’s names.' : ''}\nWrite a short, memorable headline. Write a complete body of 4-6 connected sentences, around 230-400 characters, with concrete meaning and a warm human tone. For a thank-you poster, acknowledge the people and their participation or support, explain why their presence mattered, and end with a sincere forward-looking wish. The body must be a finished public-facing message, not instructions such as "use this image to make a poster". Do not repeat or paraphrase the request as the message. Use natural Khmer phrasing when writing Khmer; avoid stiff translations, repeated formulas, and mixing in English except exact proper names. Do not repeat the brand name unnecessarily. Do not turn a thank-you message into a sales ad. Preserve exact names and facts supplied by the user. Never invent achievements, promises, discounts, contact details, or specific event outcomes. CTA must be an empty string unless the user explicitly asks readers to take an action. Keep the whole message suitable for display on one poster.${attempt ? '\nYour previous answer copied the instruction instead of writing the finished message. Write original poster text now.' : ''}`,
+            : `Create concise poster copy in ${language} for this request: ${prompt}\nBrand (use only if relevant): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photos are the actual visual; describe only what is clearly visible. Do not invent an event, organization, role, name or outcome.' : ''}\nWrite a natural headline of at most 6 words and one or two complete sentences for the body, at most 35 English words or about 180 Khmer characters. The message must be readable at a glance on a phone. For a thank-you poster, thank the people mentioned in the brief and say why their presence mattered. Use natural Khmer when requested. This is finished public-facing copy, not instructions or a paraphrase of the request. Preserve exact supplied names and facts. Never invent achievements, discounts, contact details or claims. CTA must be empty unless the user explicitly asks readers to act.${attempt ? '\nYour previous answer was too long or copied the instruction. Rewrite it shorter and more specific.' : ''}`,
           images: imageBase64 ? [{ base64: imageBase64, mimeType: 'image/jpeg' }] : undefined,
           temperature: 0.7,
           maxTokens: 1200,
@@ -3062,13 +3063,14 @@ Return ONLY a single valid JSON object with this exact structure:
         if (copy && typeof copy.headline === 'string' && typeof copy.body === 'string' && typeof copy.cta === 'string'
           && copy.headline.trim() && (productAd || copy.body.trim())
           && normalizeCopy(copy.body) !== normalizedRequest
-          && !normalizeCopy(copy.body).includes(normalizedRequest)) break;
+          && !normalizeCopy(copy.body).includes(normalizedRequest)
+          && (productAd || copy.body.trim().length <= 260)) break;
         copy = null;
       }
       if (!copy) {
         return res.status(502).json({ error: 'Could not create poster text. Please try again.' });
       }
-      return res.status(200).json({ headline: copy.headline.trim().slice(0, 100), body: copy.body.trim().slice(0, 480), cta: copy.cta.trim().slice(0, 60) });
+      return res.status(200).json({ headline: copy.headline.trim().slice(0, 80), body: copy.body.trim().slice(0, 260), cta: copy.cta.trim().slice(0, 60) });
     }
 
     if (action === 'promptWrite') {
@@ -3118,7 +3120,10 @@ Return ONLY a single valid JSON object with this exact structure:
         }
       }
       if (action === 'imageRefine') {
-        const editPrompt = `Edit the attached image according to this specific request: ${prompt.slice(0, 1200)}\n\nMake only the requested change. Preserve the subject identity, product shape, packaging, people, composition, camera angle, colors and all other elements unless the request explicitly changes them. Maintain realistic detail and professional image quality. Do not invent or alter words, logos, labels, prices or claims. Return the complete edited image, not a description or a before-and-after comparison.`;
+        const editScope = imageEditScopeForPrompt(prompt, req.body?.editScope);
+        const editPrompt = editScope === 'scene'
+          ? `Create a visibly different image that fulfills this change request: ${prompt.slice(0, 1200)}\n\nThe old scene is only a reference for details the user explicitly wants to keep. Replace any subject, setting, people, props and composition that conflict with the request. A near-identical output is incorrect. Do not keep an old cafe or product-ad scene when the request asks for participants, a gathering, gratitude or another event. Keep a realistic professional finish. Do not invent event-specific facts, brands, text, logos, prices or claims. Return the complete new image.`
+          : `Edit the attached image according to this specific request: ${prompt.slice(0, 1200)}\n\nMake the requested change visibly clear. Preserve the subject identity, product shape, packaging, people and composition except where the request changes them. Do not alter words, logos, labels, prices or claims. Return the complete edited image, not a description or a before-and-after comparison.`;
         const image = await generateOpenRouterImage({ prompt: editPrompt, aspectRatio, referenceImages: [referenceImage] });
         return res.status(200).json(image);
       }
