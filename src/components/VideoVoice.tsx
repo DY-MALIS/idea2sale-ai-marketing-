@@ -50,6 +50,8 @@ const NEWS_DELIVERY_DIRECTION = 'Speak in the script’s language like a clear, 
 type VideoAspectRatio = CreativeAutomationRequest['aspectRatio'];
 type VideoNarrationLanguage = 'Khmer' | 'English' | 'Both';
 type VideoStyle = 'documentary' | 'promotional' | 'inspirational' | 'educational' | 'ugc' | 'quick-demo';
+type PhotoVideoPlan = { visualBrief: string; narrationBrief: string; photoSummary: string; sceneBeats: string[]; styleId: VideoStyle };
+const DEFAULT_VIDEO_PROMPT = 'A lively product marketing video: show the product immediately, a hand picks it up and demonstrates it, quick natural camera reframing, warm daylight, sharp detail and a clear final product view.';
 const VIDEO_STYLES: { id: VideoStyle; icon: string; label: string; labelKm: string; summary: string; summaryKm: string; direction: string }[] = [
   { id: 'documentary', icon: '🎬', label: 'Cinematic', labelKm: 'បែបភាពយន្ត', summary: 'Real people and natural light', summaryKm: 'មនុស្សពិត ពន្លឺធម្មជាតិ', direction: 'Cinematic documentary with authentic people, natural light, observational camera work, and realistic detail.' },
   { id: 'promotional', icon: '✨', label: 'Product ad', labelKm: 'ផ្សាយផលិតផល', summary: 'Polished product reveal', summaryKm: 'បង្ហាញផលិតផលឱ្យទាក់ទាញ', direction: 'Professional promotional video with a clear product or service focus, elegant composition, and polished camera movement.' },
@@ -1053,9 +1055,12 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const [voiceOverText, setVoiceOverText] = useState('');
   const [addingVoiceOver, setAddingVoiceOver] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolType>('video');
-  const [videoPrompt, setVideoPrompt] = useState('A lively product marketing video: show the product immediately, a hand picks it up and demonstrates it, quick natural camera reframing, warm daylight, sharp detail and a clear final product view.');
+  const [videoPrompt, setVideoPrompt] = useState(DEFAULT_VIDEO_PROMPT);
   const [videoLanguage, setVideoLanguage] = useState<VideoNarrationLanguage>('Khmer');
   const [videoStyle, setVideoStyle] = useState<VideoStyle>('quick-demo');
+  const [videoStyleTouched, setVideoStyleTouched] = useState(false);
+  const [planFromPhoto, setPlanFromPhoto] = useState(true);
+  const [photoPlanSummary, setPhotoPlanSummary] = useState('');
   const [voiceLanguage, setVoiceLanguage] = useState<'Khmer' | 'English'>('Khmer');
   const [generatedVoiceScript, setGeneratedVoiceScript] = useState('');
   const [voiceGender, setVoiceGender] = useState<VoiceGender>('Female');
@@ -1126,7 +1131,10 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
     const payload = (entry.payload || {}) as Record<string, unknown>;
     if (typeof payload.prompt === 'string') setVideoPrompt(payload.prompt);
     if (payload.videoLanguage === 'Khmer' || payload.videoLanguage === 'English' || payload.videoLanguage === 'Both') setVideoLanguage(payload.videoLanguage);
-    if (VIDEO_STYLES.some((style) => style.id === payload.videoStyle)) setVideoStyle(payload.videoStyle as VideoStyle);
+    if (VIDEO_STYLES.some((style) => style.id === payload.videoStyle)) {
+      setVideoStyle(payload.videoStyle as VideoStyle);
+      setVideoStyleTouched(true);
+    }
     if (typeof payload.voiceOverText === 'string') setVoiceOverText(payload.voiceOverText);
     if (payload.voiceGender === 'Male' || payload.voiceGender === 'Female') setVoiceGender(payload.voiceGender);
     if (payload.voicePersona === 'sreymom' || payload.voicePersona === 'piseth') setVoicePersona(payload.voicePersona);
@@ -1718,13 +1726,30 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         user.getIdToken(),
         resetFFmpeg(),
       ]);
-      const enhancedVideoPromptPromise = expandCreativeBrief({
-        brief: promptText, mode: 'video',
-        look: VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction,
-        constraints: `If a person speaks, the only speaker is ${generationVoiceGender === 'Male' ? 'male' : 'female'}, matching the selected voice. Do not invent a spoken line or change the product.`,
-        user, isDemoMode, businessContext,
-        referenceImageDataUrl: videoImages[0] ? `data:${videoImages[0].mimeType};base64,${videoImages[0].base64}` : '',
-      });
+      const photoPlan: PhotoVideoPlan | null = videoImages.length && planFromPhoto
+        ? await (async () => {
+          const response = await fetchAiWithTimeout({ action: 'videoPhotoPlan', images: videoImages,
+            brief: promptText === DEFAULT_VIDEO_PROMPT ? '' : promptText,
+            duration: requestedClipDuration, voiceGender: generationVoiceGender,
+            stylePreference: videoStyleTouched ? videoStyle : 'auto',
+            businessContext: { businessName: businessContext.businessName, keyOffer: businessContext.keyOffer,
+              businessDescription: businessContext.businessDescription, targetAudience: businessContext.targetAudience } }, AI_FETCH_TIMEOUT_MS, idToken);
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok || !data.visualBrief || !data.narrationBrief) throw new Error(data.error || 'Could not plan a video from these photos.');
+          return data as PhotoVideoPlan;
+        })()
+        : null;
+      if (photoPlan) setPhotoPlanSummary(photoPlan.photoSummary);
+      else setPhotoPlanSummary('');
+      const enhancedVideoPromptPromise = photoPlan
+        ? Promise.resolve(photoPlan.visualBrief)
+        : expandCreativeBrief({
+          brief: promptText, mode: 'video',
+          look: VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction,
+          constraints: `If a person speaks, the only speaker is ${generationVoiceGender === 'Male' ? 'male' : 'female'}, matching the selected voice. Do not invent a spoken line or change the product.`,
+          user, isDemoMode, businessContext,
+          referenceImageDataUrl: videoImages[0] ? `data:${videoImages[0].mimeType};base64,${videoImages[0].base64}` : '',
+        });
       // Resolved from this fresh read, not the mount-cached picker list, for
       // the same staleness guarantee every other business-context field here
       // already relies on. Automation-triggered calls never set
@@ -1738,7 +1763,9 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       }
       if (narrationRequested && !voiceOverContent
         && (narrationWantedOverride === true || !wantsSilentVideo(promptText))) {
-        const narrationVisual = videoImages.length ? await enhancedVideoPromptPromise : promptText;
+        const narrationVisual = photoPlan
+          ? `${photoPlan.narrationBrief}\nVisible photo facts: ${photoPlan.photoSummary}\nVisual sequence: ${photoPlan.visualBrief}`
+          : videoImages.length ? await enhancedVideoPromptPromise : promptText;
         const response = await fetchAiWithTimeout({ action: 'videoNarration', prompt: narrationVisual || 'Product introduction', duration: requestedClipDuration, language: generationLanguage, businessContext });
         const data = await response.json();
         if (!response.ok || !data.text) throw new Error(data.error || 'Could not prepare video narration.');
@@ -1770,11 +1797,12 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         : undefined;
       const audioDirection = nativeKhmerSpeech ? 'Khmer/Cambodian context. '
         : (voiceOverContent ? 'Visual footage only. No speech or dialogue; narration is added separately. ' : '');
-      const styleDirection = VIDEO_STYLES.find((style) => style.id === videoStyle)?.direction || VIDEO_STYLES[0].direction;
+      const chosenStyle = photoPlan && !videoStyleTouched ? photoPlan.styleId : videoStyle;
+      const styleDirection = VIDEO_STYLES.find((style) => style.id === chosenStyle)?.direction || VIDEO_STYLES[0].direction;
       const illustratedVideo = /(?:cute polished 3D cartoon|modern flat vector illustration|បែបតុក្កតា 3D|បែបគំនូរវ៉ិចទ័រ)/i.test(promptText);
       const futuristicVideo = /futuristic|high.tech|hologra|cyberpunk|neon|sci.fi/i.test(promptText);
       const expandedVideoPrompt = await enhancedVideoPromptPromise;
-      const prompt = `${audioDirection}${expandedVideoPrompt || 'Create a realistic short marketing video from the uploaded reference image.'}\n${videoImages.length ? 'UPLOADED PHOTO LOCK: Start from the first user photo. Keep its main product or subject, packaging, clothing, recognizable colors and setting consistent throughout. Animate the real subject with two or three plausible actions; do not replace it with a generic product, unrelated person or different location. Use later photos as supporting references when supplied. ' : ''}VIDEO STYLE: ${styleDirection} ${illustratedVideo ? 'Honor the selected illustrated look and use crisp transitions.' : futuristicVideo ? 'Use real people and spaces with cinematic dusk or night lighting, rich color, believable holographic effects, and quick purposeful transitions.' : 'Use photorealistic environments, balanced daylight, natural shadows, and quick purposeful transitions.'} The clip is ${requestedClipDuration} seconds. Preserve the exact subject, product, action, people, and setting requested above; the selected style changes presentation, not the brief. Start the main action in the first half-second. Show two or three distinct, relevant actions with brisk natural movement and a clear product or subject reveal. If a presenter speaks, show a ${generationVoiceGender === 'Male' ? 'male' : 'female'} presenter matching the chosen voice, with natural facial reactions that follow the meaning of each spoken clause. Time each gesture or task step to the related clause; keep the face engaged and the hands purposeful between phrases. Avoid slow camera pushes, held poses, repeated gestures and empty ending time.${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
+      const prompt = `${audioDirection}${expandedVideoPrompt || 'Create a realistic short marketing video from the uploaded reference image.'}\n${photoPlan ? `PHOTO-DIRECTED ACTIONS IN ORDER: ${photoPlan.sceneBeats.map((beat, index) => `${index + 1}. ${beat}`).join(' ')}\n` : ''}${videoImages.length ? 'UPLOADED PHOTO LOCK: Start from the first user photo. Keep its main product or subject, packaging, clothing, recognizable colors and setting consistent throughout. Animate the real subject with two or three plausible actions; do not replace it with a generic product, unrelated person or different location. Use later photos as supporting references when supplied. ' : ''}VIDEO STYLE: ${styleDirection} ${illustratedVideo ? 'Honor the selected illustrated look and use crisp transitions.' : futuristicVideo ? 'Use real people and spaces with cinematic dusk or night lighting, rich color, believable holographic effects, and quick purposeful transitions.' : 'Use photorealistic environments, balanced daylight, natural shadows, and quick purposeful transitions.'} The clip is ${requestedClipDuration} seconds. Preserve the exact subject, product, action, people, and setting requested above; the selected style changes presentation, not the brief. Start the main action in the first half-second. Show two or three distinct, relevant actions with brisk natural movement and a clear ${photoPlan ? 'subject' : 'product or subject'} reveal. ${photoPlan ? 'Use narration as an off-camera voice-over unless the already photographed person naturally matches the selected narrator; never add a new talking presenter or force mismatched lip-sync.' : `If a presenter speaks, show a ${generationVoiceGender === 'Male' ? 'male' : 'female'} presenter matching the chosen voice, with natural facial reactions that follow the meaning of each spoken clause.`} Time each gesture or task step to the related clause; keep the face engaged and the hands purposeful between phrases. Avoid slow camera pushes, held poses, repeated gestures and empty ending time.${businessContext.businessName ? `\nThis marketing asset represents ${businessContext.businessName}. Do not render its name as AI-generated text; the app applies the saved logo afterward.` : ''}`;
       const segments = getVideoSegments(requestedClipDuration);
       // Preserve manual speech exactly; the server measures the actual TTS
       // duration and rejects a line that cannot fit before a paid video job.
@@ -1832,6 +1860,12 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           segmentPrompt += i === 0
             ? '\nSTORY BEAT 1 OF 2: This clip covers the first eight seconds. Begin the real task immediately. Show two distinct purposeful actions that demonstrate the problem, first step, or product use. Keep natural facial reactions and active hands. Save the result or final reveal for the next clip.'
             : '\nSTORY BEAT 2 OF 2: This clip covers the final eight seconds. Continue the unfinished action from the previous frame without restarting the introduction. Show the next step, then the visible result or product reveal. Use two further purposeful actions and end in motion, not a held pose.';
+        }
+        if (photoPlan?.sceneBeats.length) {
+          const midpoint = Math.ceil(photoPlan.sceneBeats.length / segments.length);
+          const beatStart = segments.length > 1 ? i * midpoint : 0;
+          const beats = segments.length > 1 ? photoPlan.sceneBeats.slice(beatStart, beatStart + midpoint) : photoPlan.sceneBeats;
+          segmentPrompt += `\nPHOTO ACTIONS FOR THIS CLIP ONLY: ${beats.join(' Then ')}. Do not repeat actions assigned to another clip.`;
         }
         if (silentRequested || (spokenSegments && !spokenSegments[i])) {
           segmentPrompt = nativeSpeechPrompt(segmentPrompt, '');
@@ -2506,13 +2540,21 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   onGenerate={(prompt) => void handleGenerateVideo(prompt)} busy={loading || audioLoading} />
                 <div className="space-y-3">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-brand-400">{language === 'km' ? 'ជ្រើសស្ទីលវីដេអូ' : 'Choose video style'}</p>
+                  {videoImages.length > 0 && planFromPhoto && (
+                    <button type="button" onClick={() => setVideoStyleTouched(false)} disabled={loading || audioLoading}
+                      aria-pressed={!videoStyleTouched}
+                      className={cn('rounded-xl border px-3 py-2 text-sm font-semibold disabled:opacity-50',
+                        !videoStyleTouched ? 'border-brand-500 bg-brand-100 text-brand-800' : 'border-brand-200 text-brand-700 dark:border-slate-600 dark:text-brand-300')}>
+                      {language === 'km' ? 'AI ជ្រើសស្ទីលតាមរូប' : 'AI chooses from photo'}
+                    </button>
+                  )}
                   <div className="grid grid-cols-2 gap-2" role="group" aria-label={language === 'km' ? 'ជ្រើសស្ទីលវីដេអូ' : 'Choose video style'}>
                     {VIDEO_STYLES.map((style) => (
                       <button key={style.id} type="button" disabled={loading || audioLoading}
-                        aria-pressed={videoStyle === style.id}
-                        onClick={() => setVideoStyle(style.id)}
+                        aria-pressed={(!videoImages.length || !planFromPhoto || videoStyleTouched) && videoStyle === style.id}
+                        onClick={() => { setVideoStyle(style.id); setVideoStyleTouched(true); }}
                         className={cn('flex min-h-24 flex-col items-start justify-center gap-1 rounded-2xl border p-3 text-left transition-colors disabled:opacity-50',
-                          videoStyle === style.id ? 'border-brand-500 bg-brand-100 text-brand-700 ring-2 ring-brand-500/30 dark:bg-brand-950/40 dark:text-brand-300' : 'border-brand-200 bg-brand-50 text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200')}>
+                          (!videoImages.length || !planFromPhoto || videoStyleTouched) && videoStyle === style.id ? 'border-brand-500 bg-brand-100 text-brand-700 ring-2 ring-brand-500/30 dark:bg-brand-950/40 dark:text-brand-300' : 'border-brand-200 bg-brand-50 text-slate-700 hover:border-brand-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200')}>
                         <span className="text-xl" aria-hidden="true">{style.icon}</span>
                         <span className="text-sm font-bold">{language === 'km' ? style.labelKm : style.label}</span>
                         <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{language === 'km' ? style.summaryKm : style.summary}</span>
@@ -2566,6 +2608,20 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('startingImageLabel')}</label>
+                  {videoImages.length > 0 && (
+                    <label className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm font-semibold text-brand-800 dark:border-slate-600 dark:bg-slate-800 dark:text-brand-100">
+                      <input type="checkbox" checked={planFromPhoto} onChange={(event) => setPlanFromPhoto(event.target.checked)} disabled={loading} />
+                      <span>{language === 'km' ? 'ឲ្យ AI មើលរូប ហើយរៀបចំសកម្មភាព ស្ទីល និងគំនិតសំឡេង' : 'Let AI plan the actions, style and narration from my photos'}</span>
+                    </label>
+                  )}
+                  {videoImages.length > 0 && planFromPhoto && !videoStyleTouched && (
+                    <p className="text-xs text-brand-700 dark:text-brand-300">{language === 'km' ? 'AI នឹងជ្រើសស្ទីលដែលសមនឹងរូប។ ចុចស្ទីលខាងលើ បើអ្នកចង់កំណត់ដោយខ្លួនឯង។' : 'AI will choose a style that fits the photo. Select a style above to set it yourself.'}</p>
+                  )}
+                  {photoPlanSummary && videoImages.length > 0 && planFromPhoto && (
+                    <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+                      {language === 'km' ? 'AI ឃើញក្នុងរូប៖ ' : 'AI saw in your photos: '}{photoPlanSummary}
+                    </p>
+                  )}
                   {videoImages.length > 0 && voiceOverEnabled && videoLanguage === 'Khmer' && !startingImageRejected && (
                     <p className="text-xs text-amber-800 dark:text-amber-200">
                       {language === 'km'
@@ -2585,6 +2641,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                           type="button"
                           onClick={() => {
                             setVideoImages((current) => current.filter((_, i) => i !== index));
+                            setPhotoPlanSummary('');
                             setStartingImageRejected(false);
                             setCropStartingImage(false);
                           }}
@@ -2608,6 +2665,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                             e.target.value = '';
                             setStartingImageRejected(false);
                             setCropStartingImage(false);
+                            setPhotoPlanSummary('');
                             readImagesIntoState(files, MAX_VIDEO_IMAGES, videoImages.length, setVideoImages, {
                               maxDimension: 960,
                               outputType: 'image/jpeg',
@@ -2636,6 +2694,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                         type="button"
                         onClick={() => {
                           setVideoImages([]);
+                          setPhotoPlanSummary('');
                           setStartingImageRejected(false);
                           setCropStartingImage(false);
                         }}
@@ -2655,6 +2714,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                     <StartingImageCrop image={videoImages[0]} aspectRatio={normalizeVideoAspectRatio(videoAspectRatio)} language={language}
                       onApply={(image) => {
                         setVideoImages([image]);
+                        setPhotoPlanSummary('');
                         setStartingImageRejected(false);
                         setCropStartingImage(false);
                       }}
