@@ -427,14 +427,12 @@ it('expands generated speech to fill a six-second video before rendering', async
   expect(mocks.video.mock.calls[0][0].prompt).toContain('5.30 seconds inside a 6-second clip');
 });
 
-it('tries a second fuller script when the first revision still ends early', async () => {
+it('does not try a second expand once the first revision still ends early -- it keeps that take instead', async () => {
   const first = 'សូមមើលវិធីប្រើផលិតផលនេះឱ្យងាយស្រួល។';
-  const second = 'សូមមើលវិធីប្រើផលិតផលនេះឱ្យងាយស្រួល ហើយសួរយើងពីជំហានបន្ទាប់។';
-  mocks.expand.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  mocks.expand.mockResolvedValueOnce(first);
   mocks.speech
     .mockResolvedValueOnce({ audioUrl: 'initial', duration: 4.8 })
-    .mockResolvedValueOnce({ audioUrl: 'first', duration: 6.6 })
-    .mockResolvedValueOnce({ audioUrl: 'second', duration: 7.3, spokenText: second });
+    .mockResolvedValueOnce({ audioUrl: 'first', duration: 6.6, spokenText: first });
   mocks.video.mockResolvedValue({ jobId: 'job' });
   const upload = vi.fn(async ({ mediaDataUrl }) => ({ mediaUrl: `https://${mediaDataUrl}` }));
 
@@ -443,34 +441,18 @@ it('tries a second fuller script when the first revision still ends early', asyn
     { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
   );
 
-  expect(mocks.expand).toHaveBeenNthCalledWith(2, first, undefined, 6.6, 8);
-  expect(result.narrationAudio).toMatchObject({ duration: 7.3, spokenText: second });
-  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ audioReferenceUrls: ['https://second'] }));
+  // Exactly one expand/re-render pass -- the clip is still a little short of
+  // the ideal fit, but the video still gets produced instead of failing or
+  // spending a second round trying to perfect it.
+  expect(mocks.expand).toHaveBeenCalledTimes(1);
+  expect(mocks.speech).toHaveBeenCalledTimes(2);
+  expect(result.narrationAudio).toMatchObject({ duration: 6.6, spokenText: first });
+  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ audioReferenceUrls: ['https://first'] }));
 });
 
-it('refuses to publish a very short generated narration when expansion cannot fit', async () => {
-  mocks.expand.mockResolvedValue('វីដេអូនេះបង្ហាញផលិតផល និងព័ត៌មានលម្អិតបន្ថែមសម្រាប់អតិថិជន។');
-  mocks.speech
-    .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 3.2, provider: 'edge' })
-    .mockResolvedValueOnce({ audioUrl: 'overlong-audio', duration: 8.7, provider: 'edge' });
-  mocks.video.mockResolvedValue({ jobId: 'job' });
-  const upload = vi.fn(async ({ mediaDataUrl, mediaType }) => ({ mediaUrl: mediaType === 'audio' ? `https://${mediaDataUrl}` : 'https://image' }));
-
-  await expect(startKhmerVideoJob(
-    {}, { script: 'សួស្តី', prompt: 'Product' }, upload,
-    { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
-  )).rejects.toThrow('does not fill this 8-second video');
-
-  expect(mocks.video).not.toHaveBeenCalled();
-});
-
-it('keeps fuller generated words by fitting a slightly long expanded read', async () => {
-  const expanded = 'សូមមើលរបៀបប្រើផលិតផលនេះ និងស្វែងយល់ពីអត្ថប្រយោជន៍របស់វា។';
-  mocks.expand.mockResolvedValue(expanded);
-  mocks.speech
-    .mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 3.2, provider: 'edge' })
-    .mockResolvedValueOnce({ audioUrl: 'long-audio', duration: 8.7, provider: 'gemini' })
-    .mockResolvedValueOnce({ audioUrl: 'fitted-audio', duration: 7.4, provider: 'edge', spokenText: expanded });
+it('still produces a video from a too-short take when expanding does not help', async () => {
+  mocks.expand.mockResolvedValue('');
+  mocks.speech.mockResolvedValueOnce({ audioUrl: 'short-audio', duration: 3.2, provider: 'edge' });
   mocks.video.mockResolvedValue({ jobId: 'job' });
   const upload = vi.fn(async ({ mediaDataUrl, mediaType }) => ({ mediaUrl: mediaType === 'audio' ? `https://${mediaDataUrl}` : 'https://image' }));
 
@@ -479,11 +461,11 @@ it('keeps fuller generated words by fitting a slightly long expanded read', asyn
     { duration: 8, images: [{ mimeType: 'image/png', base64: 'AAAA' }], allowScriptShortening: true },
   );
 
-  expect(mocks.speech).toHaveBeenNthCalledWith(3, expect.objectContaining({
-    input: expanded, forceEdge: true, edgeRate: expect.stringMatching(/^\+\d+%$/),
-  }));
-  expect(mocks.video).toHaveBeenCalledWith(expect.objectContaining({ audioReferenceUrls: ['https://fitted-audio'] }));
-  expect(result.narrationAudio).toMatchObject({ duration: 7.4, spokenText: expanded });
+  // The expand call returned nothing usable (empty/unchanged) -- keep the
+  // original short-but-valid take and still submit the paid video rather
+  // than failing an AI-authored, unattended generation outright.
+  expect(mocks.video).toHaveBeenCalledTimes(1);
+  expect(result.narrationAudio.duration).toBe(3.2);
 });
 
 it('retries an overlong expressive read at a measured Edge rate without changing the script', async () => {
