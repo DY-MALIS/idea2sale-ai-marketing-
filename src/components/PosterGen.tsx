@@ -162,7 +162,7 @@ const drawDesignedPoster = (ctx: CanvasRenderingContext2D, photo: HTMLImageEleme
   const drawPhoto = (x: number, y: number, width: number, height: number, radius = 0) => {
     if (preservePhoto) {
       const scale = Math.min(width / photo.width, height / photo.height);
-      ctx.fillStyle = '#102235';
+      ctx.fillStyle = layout === 'fresh' ? '#dbeee0' : '#102235';
       ctx.fillRect(x, y, width, height);
       ctx.drawImage(photo, x + (width - photo.width * scale) / 2, y + (height - photo.height * scale) / 2, photo.width * scale, photo.height * scale);
       return;
@@ -486,42 +486,75 @@ const composePosterPhotos = async (photos: { dataUrl: string }[], messageLayout 
     context.drawImage(image, (image.width - sourceWidth) / 2, (image.height - sourceHeight) / 2,
       sourceWidth, sourceHeight, x, y, width, height);
   };
+  // A single uploaded photo IS the poster -- cropping it to fit a fixed 3:4 (or
+  // message-layout) canvas like the multi-photo collage slots do can slice off
+  // the product or a face whenever its aspect ratio differs. Show the full
+  // photo uncropped instead, and dress up the leftover margin with a gradient +
+  // soft accent glow so it still reads as a designed poster, not a photo
+  // dropped on a blank background.
+  const drawContainWithBackdrop = (image: HTMLImageElement, x: number, y: number, width: number, height: number) => {
+    const backdrop = context.createLinearGradient(x, y, x, y + height);
+    backdrop.addColorStop(0, '#15293f');
+    backdrop.addColorStop(1, '#0a1726');
+    context.fillStyle = backdrop;
+    context.fillRect(x, y, width, height);
+    context.save();
+    context.globalAlpha = 0.25;
+    const glow = context.createRadialGradient(
+      x + width * 0.85, y + height * 0.1, 0,
+      x + width * 0.85, y + height * 0.1, width * 0.6,
+    );
+    glow.addColorStop(0, '#f97316');
+    glow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    context.fillStyle = glow;
+    context.fillRect(x, y, width, height);
+    context.restore();
+    const scale = Math.min(width / image.width, height / image.height);
+    const drawWidth = image.width * scale;
+    const drawHeight = image.height * scale;
+    context.drawImage(image, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2, drawWidth, drawHeight);
+  };
   if (messageLayout) {
-    drawCover(images[0], 0, 0, canvas.width, canvas.height);
-    if (images.length > 1) {
-      const shade = context.createLinearGradient(0, 340, 0, 800);
-      shade.addColorStop(0, 'rgba(7, 20, 38, 0)');
-      shade.addColorStop(1, 'rgba(7, 20, 38, 0.6)');
-      context.fillStyle = shade;
-      context.fillRect(0, 340, 1200, 460);
-      const others = images.slice(1);
-      const centers = others.length === 1 ? [965] : others.length === 2 ? [800, 1040] : [250, 600, 950];
-      const radius = others.length === 3 ? 135 : 145;
-      others.forEach((image, index) => {
-        const x = centers[index];
-        const y = 615;
-        context.save();
-        context.shadowColor = 'rgba(4, 14, 30, 0.45)';
-        context.shadowBlur = 28;
-        context.fillStyle = '#ffffff';
-        context.beginPath();
-        context.arc(x, y, radius + 8, 0, Math.PI * 2);
-        context.fill();
-        context.restore();
-        context.save();
-        context.beginPath();
-        context.arc(x, y, radius, 0, Math.PI * 2);
-        context.clip();
-        drawCover(image, x - radius, y - radius, radius * 2, radius * 2);
-        context.restore();
-      });
+    if (images.length === 1) {
+      drawContainWithBackdrop(images[0], 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.92);
     }
+    drawCover(images[0], 0, 0, canvas.width, canvas.height);
+    const shade = context.createLinearGradient(0, 340, 0, 800);
+    shade.addColorStop(0, 'rgba(7, 20, 38, 0)');
+    shade.addColorStop(1, 'rgba(7, 20, 38, 0.6)');
+    context.fillStyle = shade;
+    context.fillRect(0, 340, 1200, 460);
+    const others = images.slice(1);
+    const centers = others.length === 1 ? [965] : others.length === 2 ? [800, 1040] : [250, 600, 950];
+    const radius = others.length === 3 ? 135 : 145;
+    others.forEach((image, index) => {
+      const x = centers[index];
+      const y = 615;
+      context.save();
+      context.shadowColor = 'rgba(4, 14, 30, 0.45)';
+      context.shadowBlur = 28;
+      context.fillStyle = '#ffffff';
+      context.beginPath();
+      context.arc(x, y, radius + 8, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+      context.save();
+      context.beginPath();
+      context.arc(x, y, radius, 0, Math.PI * 2);
+      context.clip();
+      drawCover(image, x - radius, y - radius, radius * 2, radius * 2);
+      context.restore();
+    });
     return canvas.toDataURL('image/jpeg', 0.92);
   }
-  const slots = images.length === 1 ? [[0, 0, 1200, 1600]]
-    : images.length === 2 ? [[0, 0, 1200, 794], [0, 806, 1200, 794]]
-      : images.length === 3 ? [[0, 0, 1200, 794], [0, 806, 594, 794], [606, 806, 594, 794]]
-        : [[0, 0, 594, 794], [606, 0, 594, 794], [0, 806, 594, 794], [606, 806, 594, 794]];
+  if (images.length === 1) {
+    drawContainWithBackdrop(images[0], 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.92);
+  }
+  const slots = images.length === 2 ? [[0, 0, 1200, 794], [0, 806, 1200, 794]]
+    : images.length === 3 ? [[0, 0, 1200, 794], [0, 806, 594, 794], [606, 806, 594, 794]]
+      : [[0, 0, 594, 794], [606, 0, 594, 794], [0, 806, 594, 794], [606, 806, 594, 794]];
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   images.forEach((image, index) => {
@@ -957,7 +990,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         if (!response.ok) throw new Error(data.error || 'Image generation failed.');
         baseImage = data.imageUrl;
       }
-      const posterImage = await overlayPosterText(baseImage, requestedDetails.headline, requestedDetails.body, requestedDetails.cta, posterLayout, selectedPhotos.length > 1);
+      const posterImage = await overlayPosterText(baseImage, requestedDetails.headline, requestedDetails.body, requestedDetails.cta, posterLayout, selectedPhotos.length > 0);
       const finalImage = await applyLogoWatermark(posterImage, businessContext.logoDataUrl);
       if (profileVersion !== profileVersionRef.current) return;
       setGeneratedImage(finalImage);

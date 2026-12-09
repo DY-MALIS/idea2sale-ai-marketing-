@@ -3043,7 +3043,16 @@ Return ONLY a single valid JSON object with this exact structure:
       if (!prompt) return res.status(400).json({ error: 'Poster text prompt is required.' });
       const productAd = req.body?.copyMode === 'productAd';
       const brand = String(req.body?.brand || '').trim().slice(0, 100);
-      const language = req.body?.language === 'km' || containsKhmerScript(prompt) ? 'Khmer' : 'English';
+      // What the person actually typed here decides the output language, not
+      // the app's current UI toggle -- someone using the Khmer UI can still
+      // type this one instruction in English (or vice versa) and expect the
+      // poster text back in that same language. The UI language is only a
+      // fallback for a prompt with no Khmer script and no Latin letters.
+      const language = containsKhmerScript(prompt)
+        ? 'Khmer'
+        : /[A-Za-z]/.test(prompt)
+          ? 'English'
+          : (req.body?.language === 'km' ? 'Khmer' : 'English');
       const imageBase64 = String(req.body?.imageBase64 || '').trim();
       if (imageBase64.length > 2_500_000) return res.status(400).json({ error: 'Poster reference image is too large.' });
       const normalizeCopy = (value) => String(value || '').toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');

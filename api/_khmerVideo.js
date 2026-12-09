@@ -201,55 +201,28 @@ export const startKhmerVideoJob = async (item, speech, uploadMediaDataUrl, {
     measuredDuration = Number(audio.duration || uploadedNarration.duration);
   }
 
-  // Measure the real, silence-trimmed waveform. Character counts alone let
-  // the example Telegram video speak for only about five of its eight seconds.
-  // AI-written scripts may be revised twice before any paid video submission;
-  // manually entered words are left exactly as supplied.
-  if (allowScriptShortening) {
-    for (let attempt = 0; attempt < 2 && measuredDuration > 0
-      && measuredDuration < minimumSpokenDuration(duration)
-      && Date.now() - preparationStartedAt < 145_000; attempt += 1) {
-      try {
-        const expandedScript = await expandGeneratedKhmerNarration(
-          spokenScript, item.businessName, measuredDuration, duration,
-        );
-        if (!expandedScript || expandedScript === spokenScript) break;
-        let expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
-        let expandedDuration = Number(expandedAudio.duration);
-        let expandedUpload;
-        if (!(expandedDuration > 0) || expandedDuration <= MAX_KHMER_CLIP_DURATION) {
-          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
-          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
-        }
-        // A slightly long read can keep all its words with a measured faster
-        // Edge take. The final acceptance still requires a natural seven-second
-        // read, so an excessively sped-up take is never forced into the result.
-        if (!matchStandaloneVoice && expandedDuration > MAX_KHMER_CLIP_DURATION && expandedDuration <= 10.5
-          && Date.now() - preparationStartedAt < 150_000) {
-          const rate = Math.min(35, Math.max(14,
-            Math.ceil((expandedDuration / (MAX_KHMER_CLIP_DURATION - 0.15) - 1) * 100) + 3));
-          expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({
-            ...speechOptions, input: expandedScript, forceEdge: true, edgeRate: `+${rate}%`,
-          }));
-          expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
-          expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
-        }
-        if (expandedDuration > measuredDuration + 0.2 && expandedDuration <= duration) {
+  // A too-short AI-authored take gets exactly one fuller rewrite -- a single
+  // extra LLM + TTS call, never an open-ended expand loop. If it still
+  // doesn't fill the clip, keep it anyway (a brief settled pause after the
+  // last word) rather than failing the video outright; a manually entered
+  // script is never rewritten and still fails below so the person who typed
+  // it can see why and fix it themselves.
+  if (allowScriptShortening && measuredDuration > 0 && measuredDuration < minimumSpokenDuration(duration)) {
+    try {
+      const expandedScript = await expandGeneratedKhmerNarration(spokenScript, item.businessName, measuredDuration, duration);
+      if (expandedScript && expandedScript !== spokenScript) {
+        const expandedAudio = await trimVideoNarrationSilence(await generateKhmerSpeech({ ...speechOptions, input: expandedScript }));
+        const expandedUpload = await uploadMediaDataUrl({ mediaDataUrl: expandedAudio.audioUrl, mediaType: 'audio' });
+        const expandedDuration = Number(expandedAudio.duration || expandedUpload.duration);
+        if (expandedDuration > measuredDuration && expandedDuration <= MAX_KHMER_CLIP_DURATION) {
           spokenScript = expandedScript;
-          speechOptions.input = expandedScript;
           audio = expandedAudio;
           uploadedNarration = expandedUpload;
           measuredDuration = expandedDuration;
-        } else {
-          break;
         }
-      } catch (error) {
-        console.warn('Could not expand short generated narration:', error?.message || error);
-        break;
       }
-    }
-    if (measuredDuration > 0 && measuredDuration < minimumSpokenDuration(duration)) {
-      throw new Error(`The generated narration does not fill this ${duration}-second video. Add a fuller spoken script and try again; no paid video job was started.`);
+    } catch (error) {
+      console.warn('Could not expand short generated narration; keeping the original take:', error?.message || error);
     }
   }
   if (!allowScriptShortening && measuredDuration > 0 && measuredDuration < minimumSpokenDuration(duration)) {

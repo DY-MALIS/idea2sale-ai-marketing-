@@ -2446,6 +2446,20 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const estimatedVideoCost = estimatedKhmerSpeech
     ? `$${estimateVideoGenerationCostUsd({ duration: videoDuration, khmerSpeech: true }).toFixed(2)}`
     : `$${estimateVideoGenerationCostUsd({ duration: videoDuration }).toFixed(2)}–$${estimateVideoGenerationCostUsd({ duration: videoDuration, model: KHMER_VIDEO_MODEL }).toFixed(2)}`;
+  // A live, approximate heads-up only -- the server always measures the real
+  // TTS waveform before submitting a paid video (a character count cannot
+  // reliably predict Khmer speech timing), but flagging an obviously too
+  // short/long manual script while someone is still typing lets them fix it
+  // before paying for narration the server would otherwise reject. The ~11
+  // characters/second matches the 10-12.5 band createKhmerNarration itself
+  // targets server-side (api/_khmerNarration.js).
+  const manualScriptEstimatedSeconds = voiceOverEnabled && estimatedKhmerSpeech && voiceOverText.trim()
+    ? [...voiceOverText.trim()].length / 11
+    : null;
+  const manualScriptFitWarning = manualScriptEstimatedSeconds == null ? null
+    : manualScriptEstimatedSeconds < videoDuration - 1 ? 'short'
+      : manualScriptEstimatedSeconds > videoDuration ? 'long'
+        : null;
 
   const estimatedSegments = getVideoSegments(videoDuration);
   const costForSegments = (khmerSpeech: boolean, model?: string) => estimatedSegments.reduce(
@@ -2833,10 +2847,21 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                         placeholder={t('voiceOverPlaceholder')}
                         className="w-full h-24 p-4 rounded-xl bg-brand-50 border border-brand-200 outline-none text-sm resize-none dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                       />
-                      <p className="text-xs text-brand-400">
-                        {language === 'km'
-                          ? `សម្រាប់វីដេអូ ${videoDuration} វិនាទី សំឡេងគួរនិយាយប្រហែល ${videoDuration - 1} វិនាទី។ បើប្រយោគខ្លីពេក សូមបន្ថែមព័ត៌មាន ឬជ្រើសវីដេអូខ្លីជាងនេះ។`
-                          : `For a ${videoDuration}-second video, narration should last about ${videoDuration - 1} seconds. Add detail to a short script or choose a shorter video.`}
+                      <p className={cn(
+                        "text-xs",
+                        manualScriptFitWarning ? "font-semibold text-amber-700 dark:text-amber-400" : "text-brand-400",
+                      )}>
+                        {manualScriptFitWarning === 'short'
+                          ? (language === 'km'
+                              ? `ពាក្យនិយាយមើលទៅខ្លីពេកសម្រាប់វីដេអូ ${videoDuration} វិនាទី (ប៉ាន់ស្មាន ~${manualScriptEstimatedSeconds!.toFixed(1)} វិនាទី)។ សូមបន្ថែមព័ត៌មាន ឬជ្រើសវីដេអូខ្លីជាងនេះ។`
+                              : `This looks short for a ${videoDuration}-second video (~${manualScriptEstimatedSeconds!.toFixed(1)}s estimated). Add detail or choose a shorter video.`)
+                          : manualScriptFitWarning === 'long'
+                            ? (language === 'km'
+                                ? `ពាក្យនិយាយមើលទៅវែងពេកសម្រាប់វីដេអូ ${videoDuration} វិនាទី (ប៉ាន់ស្មាន ~${manualScriptEstimatedSeconds!.toFixed(1)} វិនាទី)។ សូមកាត់បន្ថយ ឬជ្រើសវីដេអូវែងជាងនេះ។`
+                                : `This looks long for a ${videoDuration}-second video (~${manualScriptEstimatedSeconds!.toFixed(1)}s estimated). Shorten it or choose a longer video.`)
+                            : (language === 'km'
+                                ? `សម្រាប់វីដេអូ ${videoDuration} វិនាទី សំឡេងគួរនិយាយប្រហែល ${videoDuration - 1} វិនាទី។ បើប្រយោគខ្លីពេក សូមបន្ថែមព័ត៌មាន ឬជ្រើសវីដេអូខ្លីជាងនេះ។`
+                                : `For a ${videoDuration}-second video, narration should last about ${videoDuration - 1} seconds. Add detail to a short script or choose a shorter video.`)}
                       </p>
                       <div className="flex bg-brand-50 p-1 rounded-xl border border-brand-100 w-fit">
                         {[
