@@ -96,12 +96,21 @@ describe('Khmer narration', () => {
     expect(mocks.gemini).toHaveBeenCalledWith(expect.objectContaining({ voiceOverride: 'Charon' }));
     expect(mocks.edge).not.toHaveBeenCalled();
   });
-  it('does not replace natural Khmer Voice with a synthetic backup when verification fails', async () => {
+  it('rejects an unverified backup when both voices fail to match Khmer', async () => {
     mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
     mocks.transcribe.mockResolvedValue('Hello everyone');
     await expect(generateKhmerSpeech({ input: 'សួស្តី', requireVerifiedLanguage: true }))
       .rejects.toThrow('Could not generate a natural Khmer voice');
-    expect(mocks.edge).not.toHaveBeenCalled();
+    expect(mocks.edge).toHaveBeenCalledWith(expect.objectContaining({ voice: 'km-KH-SreymomNeural' }));
+  });
+  it('returns a playable verified Khmer backup when the natural voice reads the wrong words', async () => {
+    mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
+    mocks.edge.mockResolvedValue({ audioUrl: 'data:audio/mpeg;base64,YXVkaW8=', provider: 'edge', duration: 2 });
+    mocks.transcribe.mockResolvedValueOnce('Hello everyone').mockResolvedValueOnce('Hello everyone')
+      .mockResolvedValueOnce('Hello everyone').mockResolvedValueOnce('Hello everyone')
+      .mockResolvedValueOnce('សួស្តី');
+    const result = await generateKhmerSpeech({ input: 'សួស្តី', requireVerifiedLanguage: true });
+    expect(result).toMatchObject({ provider: 'edge', spokenText: 'សួស្តី', fallbackReason: expect.stringContaining('backup') });
   });
   it('keeps the natural voice when the speech recognizer is unavailable', async () => {
     mocks.gemini.mockResolvedValue({ audioUrl: 'data:audio/wav;base64,YXVkaW8=', provider: 'gemini' });
@@ -388,8 +397,17 @@ describe('Khmer narration', () => {
       prompt: expect.stringContaining('aiming for 80-100 total characters'),
     }));
     expect(mocks.text.mock.calls[0][0].prompt).toContain('two or three connected short clauses');
-    expect(mocks.text.mock.calls[0][0].prompt).toContain('attention-grabbing question or observation');
+    expect(mocks.text.mock.calls[0][0].prompt).toContain('specific observation or practical action');
     expect(mocks.text.mock.calls[0][0].prompt).toContain('DGACADEMY');
+  });
+  it('writes a 16-second story as two connected eight-second spoken beats', async () => {
+    mocks.text.mockResolvedValueOnce('ដំបូងលាងផ្លែឈើឱ្យស្អាត។')
+      .mockResolvedValueOnce('បន្ទាប់មកកាត់ហើយដាក់ចានសម្រាប់ញ៉ាំ។');
+    const script = await createKhmerNarration('Show how to prepare fruit', 16, 'ហាងសុខា');
+    expect(script).toBe('ដំបូងលាងផ្លែឈើឱ្យស្អាត។\n\nបន្ទាប់មកកាត់ហើយដាក់ចានសម្រាប់ញ៉ាំ។');
+    expect(mocks.text).toHaveBeenCalledTimes(2);
+    expect(mocks.text.mock.calls[1][0].prompt).toContain('Continue after this first line');
+    expect(mocks.text.mock.calls[1][0].prompt).not.toContain('Start with the useful point immediately');
   });
   it('rewrites a measured short content-plan line for most of an eight-second clip', async () => {
     const fuller = 'សួស្តី មកមើលវិធីប្រើផលិតផលនេះឱ្យងាយស្រួលជាងមុន។';

@@ -69,6 +69,12 @@ describe('native Khmer video speech', () => {
     expect(lines.every(line => line.length <= 96)).toBe(true);
     expect(() => splitKhmerScript(text,[4])).toThrow();
   });
+  it('keeps two planned spoken scenes separate for a longer video', () => {
+    expect(splitKhmerScript('ដំបូងលាងផ្លែឈើ។\n\nបន្ទាប់មកកាត់ផ្លែឈើ។', [8, 8]))
+      .toEqual(['ដំបូងលាងផ្លែឈើ។', 'បន្ទាប់មកកាត់ផ្លែឈើ។']);
+    expect(splitKhmerScript('ដំបូងលាងផ្លែឈើ។ បន្ទាប់មកកាត់ផ្លែឈើ។', [8, 8]))
+      .toEqual(['ដំបូងលាងផ្លែឈើ។', 'បន្ទាប់មកកាត់ផ្លែឈើ។']);
+  });
   it('uses the selected gender and suppresses dialogue in unused segments', () => {
     const male = nativeSpeechPrompt('Office','សួស្តី','Male');
     const female = nativeSpeechPrompt('Office','សួស្តី','Female');

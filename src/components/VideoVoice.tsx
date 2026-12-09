@@ -298,8 +298,10 @@ const measureNarrationDuration = async (audioUrl: string): Promise<number> => {
 const MAX_VIDEO_IMAGES = 4;
 const MAX_VIDEO_IMAGE_BASE64_CHARS = 3_000_000;
 // A single user action stays within the eight-second provider cost cap.
-const VIDEO_LENGTH_OPTIONS = [4, 6, 8] as const;
-const getVideoSegments = (duration: number): number[] => [VIDEO_LENGTH_OPTIONS.includes(duration as typeof VIDEO_LENGTH_OPTIONS[number]) ? duration : 6];
+const VIDEO_LENGTH_OPTIONS = [4, 6, 8, 16] as const;
+const getVideoSegments = (duration: number): number[] => duration === 16
+  ? [8, 8]
+  : [VIDEO_LENGTH_OPTIONS.includes(duration as typeof VIDEO_LENGTH_OPTIONS[number]) ? duration : 8];
 
 const FFMPEG_CORE_BASE_URL = 'https://unpkg.com/@ffmpeg/core@0.12.9/dist/esm';
 let ffmpegLoadPromise: Promise<any> | null = null;
@@ -1086,7 +1088,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
   const [cropStartingImage, setCropStartingImage] = useState(false);
   const [businessProductImages, setBusinessProductImages] = useState<BusinessProductImage[]>([]);
   const [selectedProductImageId, setSelectedProductImageId] = useState<string | null>(null);
-  const [videoDuration, setVideoDuration] = useState<number>(6);
+  const [videoDuration, setVideoDuration] = useState<number>(8);
   const [videoAspectRatio, setVideoAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [generatedVideoAspectRatio, setGeneratedVideoAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [captionPlatform, setCaptionPlatform] = useState<'TikTok' | 'YouTube'>('YouTube');
@@ -1128,7 +1130,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
     if (typeof payload.voiceOverText === 'string') setVoiceOverText(payload.voiceOverText);
     if (payload.voiceGender === 'Male' || payload.voiceGender === 'Female') setVoiceGender(payload.voiceGender);
     if (payload.voicePersona === 'sreymom' || payload.voicePersona === 'piseth') setVoicePersona(payload.voicePersona);
-    setVideoDuration(6);
+    setVideoDuration(8);
     const restoredRatio = normalizeVideoAspectRatio(payload.videoAspectRatio);
     setVideoAspectRatio(restoredRatio);
     setGeneratedVideoAspectRatio(restoredRatio);
@@ -1705,6 +1707,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
     let usedKhmerVoiceFallback = false;
     let imageFallbackReason = '';
     let lastGeneratedClip: string | null = null;
+    const clipUrls: string[] = [];
     const completedJobFingerprints: string[] = [];
     try {
       if (!user) throw new Error('Sign in before generating a video.');
@@ -1805,8 +1808,8 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
         const ttsData = await ttsResponse.json().catch(() => ({}));
         if (!ttsResponse.ok || !ttsData.audioUrl) throw new Error(ttsData.error || 'Could not prepare video narration.');
         const narrationDuration = await measureNarrationDuration(ttsData.audioUrl);
-        if (narrationDuration > segments[0] + 0.1) {
-          throw new Error(`Narration is ${narrationDuration.toFixed(1)} seconds, longer than the ${segments[0]}-second video. Shorten the script before generating.`);
+        if (narrationDuration > requestedClipDuration + 0.1) {
+          throw new Error(`Narration is ${narrationDuration.toFixed(1)} seconds, longer than the ${requestedClipDuration}-second video. Shorten the script before generating.`);
         }
         resumeNarration.duration = narrationDuration;
         resumeNarration.audioUrl = await uploadMediaDirectly(
@@ -1814,7 +1817,6 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           /^data:audio\/(?:wav|x-wav)/i.test(ttsData.audioUrl) ? 'video-narration.wav' : 'video-narration.mp3',
         );
       }
-      const clipUrls: string[] = [];
       let referenceImages = videoImages;
       for (let i = 0; i < segments.length; i += 1) {
         setSegmentProgress(segments.length > 1 ? { current: i + 1, total: segments.length } : null);
@@ -1825,6 +1827,11 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
           // constraint, so spell out the continuity requirement in the prompt too —
           // otherwise chained clips can jump-cut to an unrelated scene.
           segmentPrompt = `${prompt}\n\nThis is a direct continuation of the previous shot in the same video, picking up exactly where it left off. Keep the same subject, character appearance and outfit, location, lighting, and camera style throughout — do not cut to a different scene, restart the action, or change the setting.`;
+        }
+        if (segments.length > 1) {
+          segmentPrompt += i === 0
+            ? '\nSTORY BEAT 1 OF 2: This clip covers the first eight seconds. Begin the real task immediately. Show two distinct purposeful actions that demonstrate the problem, first step, or product use. Keep natural facial reactions and active hands. Save the result or final reveal for the next clip.'
+            : '\nSTORY BEAT 2 OF 2: This clip covers the final eight seconds. Continue the unfinished action from the previous frame without restarting the introduction. Show the next step, then the visible result or product reveal. Use two further purposeful actions and end in motion, not a held pose.';
         }
         if (silentRequested || (spokenSegments && !spokenSegments[i])) {
           segmentPrompt = nativeSpeechPrompt(segmentPrompt, '');
@@ -1851,10 +1858,11 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
               ? 'ម៉ាស៊ីនបង្កើតវីដេអូបានទទួលសំណើ ហើយកំពុងដំណើរការ...'
               : 'The video provider accepted the job and is processing it...');
           } : undefined);
-        if ((allowScriptShorteningOverride || generatedNarration) && segments.length === 1 && generatedClip.expectedScript
+        if ((allowScriptShorteningOverride || generatedNarration) && generatedClip.expectedScript
           && generatedClip.expectedScript !== spokenSegments?.[i]) {
-          voiceOverContent = generatedClip.expectedScript;
-          setVoiceOverText(generatedClip.expectedScript);
+          if (spokenSegments) spokenSegments[i] = generatedClip.expectedScript;
+          voiceOverContent = spokenSegments?.join('\n\n') || generatedClip.expectedScript;
+          setVoiceOverText(voiceOverContent);
         }
         setGeneratedVideoAspectRatio(generatedClip.outputAspectRatio);
         let clip = generatedClip.videoUrl;
@@ -1912,7 +1920,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   voiceOverText: voiceOverContent,
                   voiceGender: generationVoiceGender,
                   voicePersona: generationVoicePersona,
-                  videoDuration: segments[0],
+                  videoDuration: requestedClipDuration,
                   videoAspectRatio: generationAspectRatio,
                   hasSpeech: true,
                   needsReview: true,
@@ -2009,7 +2017,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
             voiceGender: generationVoiceGender,
             voicePersona: generationVoicePersona,
             videoStyle,
-            videoDuration: segments[0],
+            videoDuration: requestedClipDuration,
             videoAspectRatio: generationAspectRatio,
           },
         });
@@ -2035,6 +2043,7 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
       console.error(error);
       const previewVideoUrl = typeof error?.previewVideoUrl === 'string' ? error.previewVideoUrl : lastGeneratedClip;
       if (previewVideoUrl) setRecoverableVideoUrl(previewVideoUrl);
+      if (clipUrls.length > 1) setRetainedClips([...clipUrls]);
       // ffmpeg.wasm and other browser-side steps can reject with something
       // that isn't a normal Error (a bare string, or an object with no usable
       // .message) — fall back to a neutral message instead of always blaming
@@ -2404,6 +2413,16 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
     ? `$${estimateVideoGenerationCostUsd({ duration: videoDuration, khmerSpeech: true }).toFixed(2)}`
     : `$${estimateVideoGenerationCostUsd({ duration: videoDuration }).toFixed(2)}–$${estimateVideoGenerationCostUsd({ duration: videoDuration, model: KHMER_VIDEO_MODEL }).toFixed(2)}`;
 
+  const estimatedSegments = getVideoSegments(videoDuration);
+  const costForSegments = (khmerSpeech: boolean, model?: string) => estimatedSegments.reduce(
+    (total, seconds) => total + estimateVideoGenerationCostUsd({ duration: seconds, khmerSpeech, model }), 0,
+  );
+  const displayedVideoCost = videoDuration === 16
+    ? estimatedKhmerSpeech
+      ? `$${costForSegments(true).toFixed(2)}`
+      : `$${costForSegments(false).toFixed(2)}–$${costForSegments(false, KHMER_VIDEO_MODEL).toFixed(2)}`
+    : estimatedVideoCost;
+
   return (
     <div className="max-w-6xl mx-auto space-y-10">
       <ToastHost />
@@ -2704,10 +2723,17 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                   <p className="text-xs text-slate-600 dark:text-slate-300">
                     {language === 'km' ? `លទ្ធផលបច្ចុប្បន្ន៖ ${videoDuration} វិនាទី · 720p (មិនទាន់មាន 4K)` : `Current output: ${videoDuration} seconds · 720p (4K is not available yet)`}
                   </p>
+                  {videoDuration === 16 && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {language === 'km'
+                        ? 'វីដេអូ ១៦ វិនាទីបង្កើតពីឈុត ៨ វិនាទីចំនួន ២ ហើយភ្ជាប់ជាវីដេអូមួយ។ ប្រើក្រេឌីតសម្រាប់ឈុតទាំងពីរ។'
+                        : 'The 16-second video joins two 8-second scenes and uses credits for both scenes.'}
+                    </p>
+                  )}
                   <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                     {language === 'km'
-                      ? `${estimatedKhmerSpeech ? 'តម្លៃប៉ាន់ស្មាន' : 'ចន្លោះតម្លៃប៉ាន់ស្មាន'}៖ ${estimatedVideoCost} · កម្រិតប៉ាន់ស្មាន $${MAX_VIDEO_GENERATION_COST_USD.toFixed(2)}`
-                      : `${estimatedKhmerSpeech ? 'Estimated cost' : 'Estimated cost range'}: ${estimatedVideoCost} · Estimate limit $${MAX_VIDEO_GENERATION_COST_USD.toFixed(2)}`}
+                      ? `${estimatedKhmerSpeech ? 'តម្លៃប៉ាន់ស្មាន' : 'ចន្លោះតម្លៃប៉ាន់ស្មាន'}៖ ${displayedVideoCost} · កម្រិតប៉ាន់ស្មាន $${MAX_VIDEO_GENERATION_COST_USD.toFixed(2)} ក្នុងមួយឈុត`
+                      : `${estimatedKhmerSpeech ? 'Estimated cost' : 'Estimated cost range'}: ${displayedVideoCost} · Estimate limit $${MAX_VIDEO_GENERATION_COST_USD.toFixed(2)} per clip`}
                   </p>
                   {estimatedKhmerSpeech && (
                     <p className="text-xs text-slate-600 dark:text-slate-300">
@@ -3321,6 +3347,10 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-semibold text-amber-800 space-y-4">
                       <p>{voiceFallbackMessage}</p>
                       <div className="flex flex-wrap justify-center gap-3">
+                        <button type="button" onClick={() => void handleGenerateAudio()} disabled={audioLoading}
+                          className="rounded-xl bg-brand-700 px-4 py-2 text-white hover:bg-brand-800 disabled:opacity-50 transition-all">
+                          {language === 'km' ? 'បង្កើតសំឡេងម្ដងទៀត' : 'Retry audio generation'}
+                        </button>
                         {voiceLanguage === 'English' && !/[\u1780-\u17FF]/.test(ttsText) && <button
                           type="button"
                           onClick={() => speakWithBrowserVoice()}
@@ -3336,13 +3366,13 @@ const VideoVoice: React.FC<VideoVoiceProps> = ({ automationRequest, onAutomation
                           <Download size={16} />
                           {language === 'km' ? 'ទាញយកអត្ថបទសំឡេង' : 'Download script'}
                         </button>
-                        <button
+                        {voiceLanguage === 'English' && <button
                           type="button"
                           onClick={stopBrowserVoice}
                           className="rounded-xl border border-amber-300 bg-white dark:bg-slate-800 px-4 py-2 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-slate-700 transition-all"
                         >
                           {language === 'km' ? 'បញ្ឈប់សំឡេង' : 'Stop voice'}
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   )}
