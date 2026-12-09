@@ -4,10 +4,11 @@ import {
   Image as ImageIcon,
   Download,
   Loader2,
-  RefreshCw,
   Calendar,
   Upload,
-  X
+  X,
+  Send,
+  Undo2
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
@@ -605,6 +606,12 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const [isPostingTikTok, setIsPostingTikTok] = useState(false);
   const [tiktokUser, setTiktokUser] = useState<any>(null);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
+  const [generatedTool, setGeneratedTool] = useState<ToolType>('poster');
+  const [editableBaseImage, setEditableBaseImage] = useState<string | null>(null);
+  const [editPrompt, setEditPrompt] = useState('');
+  const [editRequests, setEditRequests] = useState<string[]>([]);
+  const [previousImages, setPreviousImages] = useState<{ image: string; base: string | null }[]>([]);
+  const [isRefining, setIsRefining] = useState(false);
   const [posterPhotos, setPosterPhotos] = useState<{ dataUrl: string; name: string }[]>([]);
   const [visualReference, setVisualReference] = useState<{ dataUrl: string; name: string } | null>(null);
   const [posterTextPrompt, setPosterTextPrompt] = useState('');
@@ -622,9 +629,13 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     const clearPreviousProfileImage = () => {
       profileVersionRef.current += 1;
       setGeneratedImage(null);
+      setEditableBaseImage(null);
+      setEditRequests([]);
+      setPreviousImages([]);
       setPosterPhotos([]);
       setVisualReference(null);
       setLoading(false);
+      setIsRefining(false);
     };
     window.addEventListener('business-profile-updated', clearPreviousProfileImage);
     return () => window.removeEventListener('business-profile-updated', clearPreviousProfileImage);
@@ -654,6 +665,11 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   // (posterDetails.headline.trim()) and silently break restoring that entry.
   const restoreImageHistory = (entry: GenerationHistoryEntry) => {
     const payload = (entry.payload || {}) as Record<string, unknown>;
+    setGeneratedTool(payload.tool === 'poster' ? 'poster' : 'visual');
+    setEditableBaseImage(null);
+    setEditRequests([]);
+    setPreviousImages([]);
+    setEditPrompt('');
     if (payload.tool === 'poster') {
       setActiveTool('poster');
       setPosterPhotos([]);
@@ -859,7 +875,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     // another manual click) is still in flight starts a second concurrent
     // request; whichever resolves last silently wins setGeneratedImage, with no
     // indication the other request was superseded.
-    if (loading) return;
+    if (loading || isRefining) return;
     const profileVersion = profileVersionRef.current;
     setLoading(true);
     setGeneratedImage(null);
@@ -938,6 +954,10 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       const finalImage = await applyLogoWatermark(posterImage, businessContext.logoDataUrl);
       if (profileVersion !== profileVersionRef.current) return;
       setGeneratedImage(finalImage);
+      setGeneratedTool('poster');
+      setEditableBaseImage(baseImage);
+      setEditRequests([]);
+      setPreviousImages([]);
       void persistImageHistory(finalImage, requestedDetails.headline || requestedPrompt, {
         tool: 'poster',
         posterPrompt: requestedPrompt,
@@ -968,7 +988,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   };
 
   const handleGenerateImage = async (promptOverride?: string, aspectRatioOverride?: string, lookOverride?: string) => {
-    if (loading) return;
+    if (loading || isRefining) return;
     const profileVersion = profileVersionRef.current;
     const prompt = typeof promptOverride === 'string' ? promptOverride.trim() : visualPrompt.trim();
     const aspectRatio = typeof aspectRatioOverride === 'string' ? aspectRatioOverride : visualAspectRatio;
@@ -995,6 +1015,10 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       const finalImage = await applyLogoWatermark(data.imageUrl, businessContext.logoDataUrl);
       if (profileVersion !== profileVersionRef.current) return;
       setGeneratedImage(finalImage);
+      setGeneratedTool('visual');
+      setEditableBaseImage(data.imageUrl);
+      setEditRequests([]);
+      setPreviousImages([]);
       void persistImageHistory(finalImage, prompt, { tool: 'visual', visualPrompt: prompt, visualStyle, visualAspectRatio: aspectRatio });
     } catch (error: any) {
       if (profileVersion !== profileVersionRef.current) return;
@@ -1061,6 +1085,73 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     onAutomationConsumed?.(automationRequest.id);
     void handleGenerateImage(automationRequest.prompt, automationRequest.aspectRatio);
   }, [automationRequest?.id]);
+
+  const handleRefineImage = async () => {
+    const instruction = editPrompt.trim();
+    if (!generatedImage || !instruction || loading || isRefining) return;
+    const profileVersion = profileVersionRef.current;
+    setIsRefining(true);
+    try {
+      const referenceUrl = editableBaseImage || generatedImage;
+      const referenceResponse = await fetch(referenceUrl);
+      if (!referenceResponse.ok) throw new Error('Could not read this image for editing.');
+      const referenceBlob = await referenceResponse.blob();
+      if (!referenceBlob.type.startsWith('image/')) throw new Error('The selected result is not an image.');
+      let referenceImage = await optimizedImageDataUrl(new File([referenceBlob], 'edit-reference.jpg', { type: referenceBlob.type }), {
+        maxDimension: 1200, outputType: 'image/jpeg', quality: 0.82,
+      });
+      if (referenceImage.length > 3_000_000) {
+        referenceImage = await optimizedImageDataUrl(new File([referenceBlob], 'edit-reference.jpg', { type: referenceBlob.type }), {
+          maxDimension: 900, outputType: 'image/jpeg', quality: 0.68,
+        });
+      }
+      if (referenceImage.length > 3_000_000) throw new Error('This image is too large to edit.');
+      const response = await fetchImageGenerate({
+        action: 'imageRefine', prompt: instruction, referenceImage,
+        aspectRatio: generatedTool === 'poster' ? '3:4' : visualAspectRatio,
+      });
+      const data = await response.json();
+      if (!response.ok || !data.imageUrl) throw new Error(data.error || 'Could not edit this image.');
+      const branding = await getLatestBusinessBranding(user, isDemoMode).catch(() => ({ logoDataUrl: '' }));
+      const editedBase = data.imageUrl as string;
+      const posterWithText = generatedTool === 'poster' && editableBaseImage
+        ? await overlayPosterText(editedBase, posterDetails.headline, posterDetails.body, posterDetails.cta, posterLayout, posterPhotos.length > 1)
+        : editedBase;
+      const editedImage = editableBaseImage
+        ? await applyLogoWatermark(posterWithText, branding.logoDataUrl)
+        : posterWithText;
+      if (profileVersion !== profileVersionRef.current) return;
+      setPreviousImages((current) => [...current, { image: generatedImage, base: editableBaseImage }]);
+      setGeneratedImage(editedImage);
+      setEditableBaseImage(editedBase);
+      setEditRequests((current) => [...current, instruction]);
+      setEditPrompt('');
+      void persistImageHistory(editedImage, instruction, {
+        tool: generatedTool,
+        editInstruction: instruction,
+        posterDetails,
+        posterLayout,
+        visualPrompt,
+        visualStyle,
+        visualAspectRatio,
+      });
+    } catch (error: any) {
+      if (profileVersion === profileVersionRef.current) {
+        notify(error?.message || (language === 'km' ? 'មិនអាចកែរូបភាពបានទេ។ សូមព្យាយាមម្ដងទៀត។' : 'Could not edit the image. Please try again.'), 'error');
+      }
+    } finally {
+      if (profileVersion === profileVersionRef.current) setIsRefining(false);
+    }
+  };
+
+  const undoImageEdit = () => {
+    const previous = previousImages.at(-1);
+    if (!previous || isRefining) return;
+    setGeneratedImage(previous.image);
+    setEditableBaseImage(previous.base);
+    setPreviousImages((current) => current.slice(0, -1));
+    setEditRequests((current) => current.slice(0, -1));
+  };
 
 
   const handleDownload = () => {
@@ -1130,31 +1221,12 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
           </h2>
           <p className="text-slate-500 mt-1 text-lg dark:text-slate-400">{t('posterGenSubtitle')}</p>
         </div>
-        <div className="flex flex-col items-end gap-3">
-          <button
-            onClick={handleTikTokAuth}
-            disabled={isAuthenticating}
-            className={cn(
-              "flex items-center gap-2 px-5 py-2.5 bg-black text-white rounded-xl text-sm font-bold hover:bg-slate-900 transition-all shadow-lg active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed",
-              isAuthenticating && "animate-pulse"
-            )}
-          >
-            {isAuthenticating ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <svg viewBox="0 0 24 24" className="w-4 h-4 fill-white" xmlns="http://www.w3.org/2000/svg">
-                <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.06 3.42-.01 6.83-.02 10.25-.17 4.14-4.23 7.25-8.26 6.5-3.94-.73-6.47-5.11-4.67-8.73 1.14-2.2 3.86-3.54 6.32-3.14.05 1.58 0 3.16 0 4.74-1.57-.14-3.29.35-4.23 1.71-.96 1.39-.64 3.55.75 4.53 1.38.97 3.56.64 4.53-.75.28-.38.39-.84.41-1.3.02-3.58 0-7.17.01-10.75 0-2.87 0-5.74 0-8.61z"/>
-              </svg>
-            )}
-            {tiktokUser ? `Connected: ${tiktokUser.display_name}` : (isAuthenticating ? t('connecting') : t('connectTiktok'))}
-          </button>
-        </div>
       </header>
 
       <BusinessPublishingContext user={user} isDemoMode={isDemoMode} account={tiktokUser?.display_name || tiktokUser?.username} />
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 space-y-8">
-          <div className="glass p-8 rounded-[2.5rem] space-y-6 relative overflow-hidden">
+          <div className="glass p-5 sm:p-7 rounded-[2rem] space-y-5 relative overflow-hidden">
             <div className="flex flex-wrap gap-1.5 rounded-2xl border border-brand-200 bg-brand-100/50 p-1.5" role="group" aria-label={language === 'km' ? 'ជ្រើសរើសប្រភេទមាតិកា' : 'Choose what to create'}>
               {[
                 { id: 'poster', label: t('posterMaker'), icon: ImageIcon },
@@ -1236,8 +1308,11 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">{language === 'km' ? 'AI នឹងសរសេរចំណងជើង និងសារពេញលេញ។ ពិនិត្យ និងកែអត្ថបទខាងក្រោម មុនបង្កើត Poster។' : 'AI writes the headline and complete message. Review and edit them below before creating the poster.'}</p>
                 </div>
-                <PromptBuilder compact mode="poster" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setPosterPrompt(prompt); setPosterPromptLook(imageLookForStyle(look)); setPosterPromptFromBuilder(true); }}
-                  onGenerate={(prompt, look) => void handleGeneratePoster({ prompt, look: imageLookForStyle(look) })} busy={loading || isReadingPosterPhoto} />
+                <details className="rounded-2xl border border-brand-200 bg-brand-50/50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
+                  <summary className="cursor-pointer text-sm font-semibold text-brand-700 dark:text-brand-300">{language === 'km' ? 'ជម្រើសបន្ថែមសម្រាប់រូបភាព' : 'More image direction'}</summary>
+                  <div className="mt-4"><PromptBuilder compact mode="poster" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setPosterPrompt(prompt); setPosterPromptLook(imageLookForStyle(look)); setPosterPromptFromBuilder(true); }}
+                    onGenerate={(prompt, look) => void handleGeneratePoster({ prompt, look: imageLookForStyle(look) })} busy={loading || isReadingPosterPhoto || isRefining} /></div>
+                </details>
                 <div className="space-y-2">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-brand-400">{language === 'km' ? 'ប្លង់ Poster' : 'Poster layout'}</p>
                   <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={language === 'km' ? 'ជ្រើសប្លង់ Poster' : 'Choose poster layout'}>
@@ -1308,15 +1383,6 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                     className="w-full p-4 rounded-2xl bg-brand-50 border border-brand-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none transition-all dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('visualTheme')}</label>
-                  <textarea
-                    value={posterPrompt}
-                    onChange={(e) => setPosterPrompt(e.target.value)}
-                    placeholder="Describe the real product, location, lighting, camera angle, and mood..."
-                    className="w-full h-28 p-4 rounded-2xl bg-brand-50 border border-brand-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none transition-all resize-none dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
-                  />
-                </div>
               </div>
             ) : (
               <div className="space-y-5">
@@ -1351,8 +1417,11 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                     {language === 'km' ? 'AI នឹងរក្សាផលិតផលឬមនុស្សក្នុងរូបឲ្យស្គាល់បាន ហើយកែលម្អពន្លឺ ប្លង់ និងផ្ទៃខាងក្រោយ។' : 'AI keeps the main subject recognizable while improving lighting, composition, and background.'}
                   </p>
                 </div>
-                <PromptBuilder mode="image" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setVisualPrompt(prompt); setVisualPromptLook(imageLookForStyle(look)); setVisualPromptFromBuilder(true); }}
-                  onGenerate={(prompt, look) => void handleGenerateImage(prompt, undefined, imageLookForStyle(look))} busy={loading} />
+                <details className="rounded-2xl border border-brand-200 bg-brand-50/50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
+                  <summary className="cursor-pointer text-sm font-semibold text-brand-700 dark:text-brand-300">{language === 'km' ? 'ជំនួយរៀបចំសំណើលម្អិត' : 'Help me describe the image'}</summary>
+                  <div className="mt-4"><PromptBuilder mode="image" language={language} user={user} isDemoMode={isDemoMode} onPromptChange={(prompt, look) => { setVisualPrompt(prompt); setVisualPromptLook(imageLookForStyle(look)); setVisualPromptFromBuilder(true); }}
+                    onGenerate={(prompt, look) => void handleGenerateImage(prompt, undefined, imageLookForStyle(look))} busy={loading || isRefining} /></div>
+                </details>
                 <div className="space-y-2">
                   <label htmlFor="visual-style" className="text-[10px] font-bold text-brand-400 uppercase tracking-widest">{t('style')}</label>
                   <select id="visual-style" value={visualStyle} onChange={(event) => { setVisualStyle(event.target.value as VisualStyle); setVisualPromptFromBuilder(false); }}
@@ -1467,6 +1536,37 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {generatedImage && (
+                <section className="mt-6 rounded-3xl border border-brand-200 bg-white/90 p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800/90" aria-label={language === 'km' ? 'កែរូបភាពបន្ត' : 'Refine this image'}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="flex items-center gap-2 text-base font-bold text-brand-800 dark:text-brand-300"><Sparkles size={18} />{language === 'km' ? 'កែរូបភាពបន្ត' : 'Refine this image'}</h4>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{language === 'km' ? 'ប្រាប់តែចំណុចដែលចង់កែ។ AI នឹងប្រើរូបនេះជាគំរូ និងរក្សាផ្នែកផ្សេងៗ។ ការកែម្ដងប្រើក្រេឌីតរូបភាព ១។' : 'Describe one change. AI uses this result as the reference and keeps the rest. Each edit uses 1 image credit.'}</p>
+                    </div>
+                    {previousImages.length > 0 && (
+                      <button type="button" onClick={undoImageEdit} disabled={isRefining} className="flex shrink-0 items-center gap-1.5 rounded-xl border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-slate-600 dark:text-brand-300">
+                        <Undo2 size={16} />{language === 'km' ? 'ត្រឡប់ក្រោយ' : 'Undo'}
+                      </button>
+                    )}
+                  </div>
+                  {editRequests.length > 0 && <div className="mt-4 flex max-h-28 flex-col gap-2 overflow-y-auto" aria-live="polite">
+                    {editRequests.map((request, index) => <p key={`${index}-${request}`} className="self-end rounded-2xl rounded-br-sm bg-brand-100 px-3 py-2 text-sm text-brand-900 dark:bg-slate-700 dark:text-slate-100">{request}</p>)}
+                  </div>}
+                  <div className="mt-4 flex items-end gap-2">
+                    <label htmlFor="image-followup-edit" className="sr-only">{language === 'km' ? 'ប្រាប់អ្វីដែលចង់កែ' : 'Describe the change'}</label>
+                    <textarea id="image-followup-edit" value={editPrompt} onChange={(event) => setEditPrompt(event.target.value)} rows={2} maxLength={1200} disabled={isRefining}
+                      placeholder={language === 'km' ? 'ឧ. ប្ដូរផ្ទៃខាងក្រោយឲ្យភ្លឺជាងមុន តែរក្សាផលិតផលដដែល' : 'E.g. Make only the background brighter; keep the product unchanged'}
+                      onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void handleRefineImage(); } }}
+                      className="min-h-14 flex-1 resize-y rounded-2xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100" />
+                    <button type="button" onClick={() => void handleRefineImage()} disabled={!editPrompt.trim() || isRefining || loading} className="flex h-14 shrink-0 items-center gap-2 rounded-2xl bg-brand-600 px-4 font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+                      {isRefining ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                      <span className="hidden sm:inline">{language === 'km' ? 'កែរូប' : 'Apply edit'}</span>
+                    </button>
+                  </div>
+                  {isRefining && <p className="mt-2 text-xs text-brand-600" role="status">{language === 'km' ? 'កំពុងកែរូបភាព… រូបបច្ចុប្បន្ននៅតែអាចមើលបាន។' : 'Editing… Your current image stays available.'}</p>}
+                </section>
+              )}
 
               {generatedImage && (
                 <div className="mt-6 flex gap-4">

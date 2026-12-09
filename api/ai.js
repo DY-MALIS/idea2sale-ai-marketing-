@@ -3098,7 +3098,7 @@ Return ONLY a single valid JSON object with this exact structure:
       return res.status(200).json({ text: String(text || '').trim() });
     }
 
-    if (action === 'imageGenerate') {
+    if (action === 'imageGenerate' || action === 'imageRefine') {
       const prompt = String(req.body?.prompt || '').trim();
       const referenceImage = String(req.body?.referenceImage || '');
       if (referenceImage && (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(referenceImage) || referenceImage.length > 3_000_000)) {
@@ -3106,15 +3106,21 @@ Return ONLY a single valid JSON object with this exact structure:
       }
       const aspectRatio = String(req.body?.aspectRatio || '1:1');
       if (!prompt) return res.status(400).json({ error: 'Image prompt is required.' });
+      if (action === 'imageRefine' && !referenceImage) return res.status(400).json({ error: 'Choose an image to edit first.' });
       {
         const owner = await requireAiUser(req).catch((error) => {
           if (!billingEnabled() && error?.statusCode === 401) return null;
           throw error;
         });
         if (owner) {
-          const billing = await recordBillingUsage(initFirebaseAdmin(), owner.uid, 'image', '', new Date(), 1, 'imageGenerate');
+          const billing = await recordBillingUsage(initFirebaseAdmin(), owner.uid, 'image', '', new Date(), 1, action);
           if (!billing.allowed) return billingDenial(res, { ...billing, category: 'image' });
         }
+      }
+      if (action === 'imageRefine') {
+        const editPrompt = `Edit the attached image according to this specific request: ${prompt.slice(0, 1200)}\n\nMake only the requested change. Preserve the subject identity, product shape, packaging, people, composition, camera angle, colors and all other elements unless the request explicitly changes them. Maintain realistic detail and professional image quality. Do not invent or alter words, logos, labels, prices or claims. Return the complete edited image, not a description or a before-and-after comparison.`;
+        const image = await generateOpenRouterImage({ prompt: editPrompt, aspectRatio, referenceImages: [referenceImage] });
+        return res.status(200).json(image);
       }
       // A default photo selection should not erase a style the person wrote
       // explicitly in the brief. Non-default selected looks remain authoritative.

@@ -140,6 +140,7 @@ describe('monthly billing limits', () => {
   it('maps only AI generation actions to a paid category', () => {
     expect(billingCategoryForAction('videoGenerate')).toBe('video');
     expect(billingCategoryForAction('imageGenerate')).toBe('image');
+    expect(billingCategoryForAction('imageRefine')).toBe('image');
     expect(billingCategoryForAction('socialAgent')).toBe('text');
     expect(billingCategoryForAction('videoStatus')).toBeNull();
     expect(BILLING_PLANS.business.priceUsd).toBe(99);

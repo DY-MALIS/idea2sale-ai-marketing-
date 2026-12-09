@@ -20,7 +20,7 @@ export const BILLABLE_TEXT_ACTIONS = new Set([
 ]);
 
 export const billingCategoryForAction = (action) => {
-  if (action === 'imageGenerate') return 'image';
+  if (action === 'imageGenerate' || action === 'imageRefine') return 'image';
   if (action === 'videoGenerate') return 'video';
   if (action === 'musicStart') return 'music';
   return BILLABLE_TEXT_ACTIONS.has(action) ? 'text' : null;
