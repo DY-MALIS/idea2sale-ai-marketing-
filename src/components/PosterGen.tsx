@@ -161,10 +161,31 @@ const drawDesignedPoster = (ctx: CanvasRenderingContext2D, photo: HTMLImageEleme
   const margin = Math.round(w * 0.055);
   const drawPhoto = (x: number, y: number, width: number, height: number, radius = 0) => {
     if (preservePhoto) {
-      const scale = Math.min(width / photo.width, height / photo.height);
-      ctx.fillStyle = layout === 'fresh' ? '#dbeee0' : '#102235';
+      // A flat fill color behind a contained (letterboxed) photo always reads
+      // as "a photo with bars", because it never relates to what's actually in
+      // the photo. A heavily blurred, darkened cover-crop of the same photo
+      // fills the same margin with the photo's own colors instead, which is
+      // why "blurred photo backdrop" is the standard treatment for this exact
+      // problem (Instagram Stories, Apple Music now-playing, etc.).
+      ctx.save();
+      ctx.beginPath();
+      if (radius) ctx.roundRect(x, y, width, height, radius); else ctx.rect(x, y, width, height);
+      ctx.clip();
+      const coverScale = Math.max(width / photo.width, height / photo.height) * 1.15;
+      const coverWidth = photo.width * coverScale;
+      const coverHeight = photo.height * coverScale;
+      try { ctx.filter = 'blur(40px) brightness(0.6) saturate(1.15)'; } catch { /* unsupported in this browser -- draw unblurred below */ }
+      ctx.drawImage(photo, x + (width - coverWidth) / 2, y + (height - coverHeight) / 2, coverWidth, coverHeight);
+      ctx.filter = 'none';
+      const vignette = ctx.createLinearGradient(x, y, x, y + height);
+      vignette.addColorStop(0, 'rgba(5, 10, 20, 0.3)');
+      vignette.addColorStop(0.5, 'rgba(5, 10, 20, 0.08)');
+      vignette.addColorStop(1, 'rgba(5, 10, 20, 0.3)');
+      ctx.fillStyle = vignette;
       ctx.fillRect(x, y, width, height);
+      const scale = Math.min(width / photo.width, height / photo.height);
       ctx.drawImage(photo, x + (width - photo.width * scale) / 2, y + (height - photo.height * scale) / 2, photo.width * scale, photo.height * scale);
+      ctx.restore();
       return;
     }
     const scale = Math.max(width / photo.width, height / photo.height);
@@ -303,9 +324,27 @@ const overlayPosterText = async (baseDataUrl: string, headline: string, body: st
           ctx.fill();
           ctx.restore();
           if (preservePhoto) {
-            const scale = Math.min(w / base.width, photoHeight / base.height);
-            ctx.fillStyle = theme.top;
+            // Same blurred-photo-backdrop treatment as the other contained-photo
+            // spots below: fills the letterboxed margin with the photo's own
+            // colors instead of a flat theme color that can clash with it.
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, w, photoHeight);
+            ctx.clip();
+            const coverScale = Math.max(w / base.width, photoHeight / base.height) * 1.15;
+            const coverWidth = base.width * coverScale;
+            const coverHeight = base.height * coverScale;
+            try { ctx.filter = 'blur(40px) brightness(0.6) saturate(1.15)'; } catch { /* unsupported -- draw unblurred below */ }
+            ctx.drawImage(base, (w - coverWidth) / 2, (photoHeight - coverHeight) / 2, coverWidth, coverHeight);
+            ctx.filter = 'none';
+            const vignette = ctx.createLinearGradient(0, 0, 0, photoHeight);
+            vignette.addColorStop(0, 'rgba(5, 10, 20, 0.3)');
+            vignette.addColorStop(0.5, 'rgba(5, 10, 20, 0.08)');
+            vignette.addColorStop(1, 'rgba(5, 10, 20, 0.3)');
+            ctx.fillStyle = vignette;
             ctx.fillRect(0, 0, w, photoHeight);
+            ctx.restore();
+            const scale = Math.min(w / base.width, photoHeight / base.height);
             ctx.drawImage(base, (w - base.width * scale) / 2, (photoHeight - base.height * scale) / 2,
               base.width * scale, base.height * scale);
           } else {
@@ -489,24 +528,27 @@ const composePosterPhotos = async (photos: { dataUrl: string }[], messageLayout 
   // A single uploaded photo IS the poster -- cropping it to fit a fixed 3:4 (or
   // message-layout) canvas like the multi-photo collage slots do can slice off
   // the product or a face whenever its aspect ratio differs. Show the full
-  // photo uncropped instead, and dress up the leftover margin with a gradient +
-  // soft accent glow so it still reads as a designed poster, not a photo
-  // dropped on a blank background.
+  // photo uncropped instead. A flat gradient behind it still reads as "a photo
+  // with bars" because it never relates to what's actually in the photo --
+  // a heavily blurred, darkened cover-crop of the same photo fills that margin
+  // with the photo's own colors instead (the same technique Instagram Stories
+  // and Apple Music's now-playing screen use for this exact problem).
   const drawContainWithBackdrop = (image: HTMLImageElement, x: number, y: number, width: number, height: number) => {
-    const backdrop = context.createLinearGradient(x, y, x, y + height);
-    backdrop.addColorStop(0, '#15293f');
-    backdrop.addColorStop(1, '#0a1726');
-    context.fillStyle = backdrop;
-    context.fillRect(x, y, width, height);
     context.save();
-    context.globalAlpha = 0.25;
-    const glow = context.createRadialGradient(
-      x + width * 0.85, y + height * 0.1, 0,
-      x + width * 0.85, y + height * 0.1, width * 0.6,
-    );
-    glow.addColorStop(0, '#f97316');
-    glow.addColorStop(1, 'rgba(249, 115, 22, 0)');
-    context.fillStyle = glow;
+    context.beginPath();
+    context.rect(x, y, width, height);
+    context.clip();
+    const coverScale = Math.max(width / image.width, height / image.height) * 1.15;
+    const coverWidth = image.width * coverScale;
+    const coverHeight = image.height * coverScale;
+    try { context.filter = 'blur(40px) brightness(0.6) saturate(1.15)'; } catch { /* unsupported in this browser -- draw unblurred below */ }
+    context.drawImage(image, x + (width - coverWidth) / 2, y + (height - coverHeight) / 2, coverWidth, coverHeight);
+    context.filter = 'none';
+    const vignette = context.createLinearGradient(x, y, x, y + height);
+    vignette.addColorStop(0, 'rgba(5, 10, 20, 0.3)');
+    vignette.addColorStop(0.5, 'rgba(5, 10, 20, 0.08)');
+    vignette.addColorStop(1, 'rgba(5, 10, 20, 0.3)');
+    context.fillStyle = vignette;
     context.fillRect(x, y, width, height);
     context.restore();
     const scale = Math.min(width / image.width, height / image.height);
