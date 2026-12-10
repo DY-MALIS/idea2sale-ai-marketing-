@@ -56,10 +56,11 @@ export async function findRecentDuplicateTelegramPost(db, post) {
 // runTikTokCron in api/tiktok/publish.js) -- a double-submitted Smart Scheduler
 // form there is just as capable of creating two separate PENDING docs for the
 // same video, and claimPendingPost alone can't stop two *different* docs from
-// each independently publishing it. TikTok posts store the video under
-// `videoUrl` (see SchedulerHub.tsx), not `mediaUrl`.
+// each independently publishing it. A TikTok video post stores its media under
+// `videoUrl` (see SchedulerHub.tsx); a TikTok photo post (Content Plan image
+// items auto-published to TikTok) stores it under `mediaUrl` instead.
 export async function findRecentDuplicateTikTokPost(db, post) {
-  return findRecentDuplicatePost(db, 'TIKTOK', post, 'videoUrl');
+  return findRecentDuplicatePost(db, 'TIKTOK', post, post?.mediaType === 'photo' ? 'mediaUrl' : 'videoUrl');
 }
 
 // Same cross-document safety net, for YouTube's scheduled_posts docs (see

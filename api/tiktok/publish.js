@@ -124,7 +124,11 @@ async function queryTikTokCreatorInfo(token) {
   return response?.data || {};
 }
 
-function directPostInfo(creator, options) {
+// mediaType 'photo' skips the video-only duration check and the duet/stitch
+// toggles (TikTok's photo post_info schema has neither) -- everything else
+// (privacy validation, commercial disclosure) applies the same way to a
+// scheduled poster post as it does to a scheduled video.
+function directPostInfo(creator, options, mediaType = 'video') {
   const fail = (message, code = 'invalid_direct_post_settings') => {
     throw Object.assign(new Error(message), { status: 400, code });
   };
@@ -133,11 +137,13 @@ function directPostInfo(creator, options) {
   if (!Array.isArray(creator.privacy_level_options) || !creator.privacy_level_options.includes(privacy)) {
     fail('Select one of the privacy options returned by your TikTok account.', 'privacy_level_option_mismatch');
   }
-  const duration = Number(options.durationSeconds);
-  const maxDuration = Number(creator.max_video_post_duration_sec);
-  if (!Number.isFinite(duration) || duration <= 0) fail('Wait for the video duration to load before posting.');
-  if (Number.isFinite(maxDuration) && maxDuration > 0 && duration > maxDuration) {
-    fail(`This TikTok account can post videos up to ${maxDuration} seconds.`);
+  if (mediaType === 'video') {
+    const duration = Number(options.durationSeconds);
+    const maxDuration = Number(creator.max_video_post_duration_sec);
+    if (!Number.isFinite(duration) || duration <= 0) fail('Wait for the video duration to load before posting.');
+    if (Number.isFinite(maxDuration) && maxDuration > 0 && duration > maxDuration) {
+      fail(`This TikTok account can post videos up to ${maxDuration} seconds.`);
+    }
   }
   const disclosure = options.commercialDisclosure === true;
   const ownBrand = disclosure && options.ownBrand === true;
@@ -148,8 +154,12 @@ function directPostInfo(creator, options) {
     title: String(options.title || '').trim().slice(0, 2200),
     privacy_level: privacy,
     disable_comment: creator.comment_disabled === true || options.allowComment !== true,
-    disable_duet: creator.duet_disabled === true || options.allowDuet !== true,
-    disable_stitch: creator.stitch_disabled === true || options.allowStitch !== true,
+    ...(mediaType === 'video' ? {
+      disable_duet: creator.duet_disabled === true || options.allowDuet !== true,
+      disable_stitch: creator.stitch_disabled === true || options.allowStitch !== true,
+    } : {
+      auto_add_music: options.autoAddMusic !== false,
+    }),
     brand_content_toggle: branded,
     brand_organic_toggle: ownBrand,
     is_aigc: options.aiGenerated !== false,
@@ -246,6 +256,46 @@ export async function publishVideoToTikTok(token, { videoUrl, title: rawTitle, m
     throw Object.assign(new Error('TikTok did not return a publish ID and upload URL.'), { status: 502, code: 'invalid_upload_response' });
   }
   await uploadVideo(uploadUrl, video);
+
+  return { publishId, directPost, title };
+}
+
+// Mirrors publishVideoToTikTok above, for a single-photo poster post instead
+// of a video. Shared by the interactive "Post to TikTok" button
+// (api/tiktok/publish-photo.js) and the Smart Scheduler / Content Plan
+// auto-publish path below (deliverOneScheduledTikTokPost) so both go through
+// the same TikTok Photo post_info validation instead of drifting apart.
+export async function publishPhotoToTikTok(token, { photoUrl, title: rawTitle, mode, directPostOptions }) {
+  const title = String(rawTitle || 'AI Generated Content').slice(0, 2200);
+  const postMode = String(mode || process.env.TIKTOK_POST_MODE || 'inbox').toLowerCase();
+  if (!['direct', 'inbox'].includes(postMode)) {
+    const error = new Error('Invalid TikTok delivery mode.');
+    error.status = 400;
+    error.code = 'invalid_post_mode';
+    throw error;
+  }
+  const directPost = postMode === 'direct';
+  if (!/^https:\/\//i.test(String(photoUrl || ''))) {
+    throw Object.assign(new Error('Generated poster is missing or could not be uploaded.'), { status: 400, code: 'invalid_image' });
+  }
+
+  const postInfo = directPost
+    ? directPostInfo(await queryTikTokCreatorInfo(token), { ...directPostOptions, title }, 'photo')
+    : { title };
+
+  const body = {
+    media_type: 'PHOTO',
+    post_mode: directPost ? 'DIRECT_POST' : 'MEDIA_UPLOAD',
+    post_info: postInfo,
+    source_info: {
+      source: 'PULL_FROM_URL',
+      photo_images: [photoUrl],
+      photo_cover_index: 0,
+    },
+  };
+
+  const initData = await tiktokJson('https://open.tiktokapis.com/v2/post/publish/content/init/', token, body);
+  const publishId = initData?.data?.publish_id;
 
   return { publishId, directPost, title };
 }
@@ -372,12 +422,20 @@ export async function deliverOneScheduledTikTokPost(db, docRef, token) {
         ? 'direct'
         : undefined;
     if (await cancelReplacedPlanPost(db, docRef, post)) return { ok: true, skipped: 'plan_replaced' };
-    const { publishId, directPost } = await publishVideoToTikTok(token, {
-      videoUrl: post.videoUrl,
-      title: post.content,
-      mode: requestedMode,
-      directPostOptions: requestedMode === 'direct' ? post.directPostOptions : undefined,
-    });
+    const isPhoto = post.mediaType === 'photo';
+    const { publishId, directPost } = isPhoto
+      ? await publishPhotoToTikTok(token, {
+          photoUrl: post.mediaUrl,
+          title: post.content,
+          mode: requestedMode,
+          directPostOptions: requestedMode === 'direct' ? post.directPostOptions : undefined,
+        })
+      : await publishVideoToTikTok(token, {
+          videoUrl: post.videoUrl,
+          title: post.content,
+          mode: requestedMode,
+          directPostOptions: requestedMode === 'direct' ? post.directPostOptions : undefined,
+        });
     await docRef.update({
       // Inbox upload only transfers a draft. The creator must open TikTok and
       // finish the post; reporting it as PUBLISHED made failed expectations
@@ -395,7 +453,8 @@ export async function deliverOneScheduledTikTokPost(db, docRef, token) {
       await recordTikTokPostSync(db, {
         publishId,
         title: post.content,
-        videoUrl: post.videoUrl,
+        videoUrl: isPhoto ? post.mediaUrl : post.videoUrl,
+        mediaType: isPhoto ? 'photo' : 'video',
         userId: post.userId,
         mode: directPost ? 'direct' : 'inbox',
       });
@@ -640,8 +699,8 @@ async function handleDeliverDueRequest(req, res) {
       return res.status(400).json({ error: 'This post is not due yet.' });
     }
     if (await approvalNeeded(db, ref)) return res.status(409).json({ error: 'Waiting for approval in Telegram.' });
-    if (post.platform === 'FACEBOOK' && post.mediaType === 'photo'
-      ? !post.mediaUrl : !post.videoUrl) {
+    const expectsPhotoMedia = (post.platform === 'FACEBOOK' || post.platform === 'TIKTOK') && post.mediaType === 'photo';
+    if (expectsPhotoMedia ? !post.mediaUrl : !post.videoUrl) {
       return res.status(400).json({ error: 'This scheduled post has no attached media.' });
     }
 

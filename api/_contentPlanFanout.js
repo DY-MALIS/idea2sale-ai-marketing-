@@ -18,7 +18,7 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
   const isVideo = item.type === 'video';
   const targets = isVideo
     ? ['TELEGRAM', 'YOUTUBE', 'FACEBOOK', 'TIKTOK']
-    : ['TELEGRAM', 'FACEBOOK'];
+    : ['TELEGRAM', 'FACEBOOK', 'TIKTOK'];
   const connection = await getFacebookPages(db, item.userId).catch(() => null);
   const facebookPageId = connection?.selectedPageId || connection?.pages?.[0]?.id;
   const queued = [];
