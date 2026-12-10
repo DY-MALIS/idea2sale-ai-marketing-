@@ -8,6 +8,22 @@ import { extractR2Audio } from './_r2Audio.js';
 
 const wait = (milliseconds) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+// CAST LOCK and REAL-TIME SPEAKING SHOT below are deliberately fixed boilerplate
+// -- they exist to keep lip-sync and hand/face visibility reliable, and must
+// not vary. But that same fixed wording is also why back-to-back videos for
+// similar products end up looking like the same shoot: nothing about the
+// lighting or mood changes from one generation to the next. This rotates only
+// that cosmetic layer; it never touches framing, gesture or lip-sync wording.
+const PRESENTER_LIGHT_MOODS = [
+  'Use warm natural morning light with soft shadows.',
+  'Use bright, clean daylight with crisp natural color.',
+  'Use soft overcast diffused light with gentle even tones.',
+  'Use warm cozy indoor lighting with a touch of ambient color.',
+  'Use golden late-afternoon light with a warm glow.',
+  'Use crisp cool daylight with clean, airy color.',
+];
+const randomPresenterLightMood = () => PRESENTER_LIGHT_MOODS[Math.floor(Math.random() * PRESENTER_LIGHT_MOODS.length)];
+
 const verificationUnavailableError = ({ expected, cause, method, response }) => {
   const providerError = String(response?.headers?.get?.('ik-error') || '').slice(0, 500);
   const error = new Error('Automatic Khmer speech verification is temporarily unavailable. Video retained for manual review; not sent to Telegram.');
@@ -62,7 +78,7 @@ export async function preparePlanVideoSpeech(item) {
     mode: 'edge-seedance',
     performanceStyle,
     prompt: `CAST LOCK: The only speaking presenter is a ${presenter}; the supplied narration is an unmistakably ${selectedVoice} adult voice. Face, body and voice all match this selection. ${visual}\nREAL-TIME SPEAKING SHOT. Keep the presenter's face and hands visible in an eye-level medium close-up, with the relevant product or task in frame. Only this presenter articulates speech. Match lip and jaw motion to the supplied audio; use crisp natural movement and no slow motion.`,
-    avatarPrompt: `CAST LOCK: Create one clearly dominant ${illustrated ? 'illustrated' : 'photorealistic'} primary ${presenter}; never substitute a presenter of another gender. ${visual}\nCommercial starting frame: ${illustrated ? 'match the requested illustration or 3D cartoon style with stable character design, coherent colors and expressive features' : 'authentic location, flattering natural light, accurate skin and material textures'}, strong composition with the face and relevant product or task both easy to see. Dress the presenter neatly for the actual setting, such as a cafe, shop or workplace, instead of default office clothes. Frame from mid-torso upward at eye level; keep the face, mouth and both hands sharp and unobstructed. The presenter looks engaged and approachable, with a relaxed upright posture and mouth closed before speech. Hands rest naturally near the product or task, ready for the first action. Include supporting people only if the requested scene needs them; they remain secondary and silent. No generated text, captions or exaggerated pose.`,
+    avatarPrompt: `CAST LOCK: Create one clearly dominant ${illustrated ? 'illustrated' : 'photorealistic'} primary ${presenter}; never substitute a presenter of another gender. ${visual}\nCommercial starting frame: ${illustrated ? 'match the requested illustration or 3D cartoon style with stable character design, coherent colors and expressive features' : 'authentic location, flattering natural light, accurate skin and material textures'}, strong composition with the face and relevant product or task both easy to see. Dress the presenter neatly for the actual setting, such as a cafe, shop or workplace, instead of default office clothes. Frame from mid-torso upward at eye level; keep the face, mouth and both hands sharp and unobstructed. The presenter looks engaged and approachable, with a relaxed upright posture and mouth closed before speech. Hands rest naturally near the product or task, ready for the first action. Include supporting people only if the requested scene needs them; they remain secondary and silent. No generated text, captions or exaggerated pose.${illustrated ? '' : ` ${randomPresenterLightMood()}`}`,
     motionPrompt: `TOP PRIORITY: PRECISE AUDIO-DRIVEN HUMAN SPEECH. The selected ${selectedVoice} presenter makes full natural mouth shapes for each audible syllable; lips, jaw and cheeks stay synchronized frame by frame at ordinary real-world speed. MEANINGFUL ACTION: Start the first useful action immediately, then show two or three distinct gestures or task steps tied to the spoken clauses. Handle or demonstrate the real subject instead of waving, random pointing or constant hand motion. Let hands settle naturally between actions without a frozen pose. Keep subtle breathing, blinking, shifting gaze and facial reactions appropriate to the words. End on a clear product or result view. No slow motion, theatrical acting or robotic stop-start rhythm.`,
   };
 }

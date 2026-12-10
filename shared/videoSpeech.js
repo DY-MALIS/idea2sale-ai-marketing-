@@ -9,6 +9,22 @@ export const wantsSilentVideo = (prompt = '') => /\b(?:silent|no (?:speech|voice
 export const KHMER_SCRIPT_ONLY_INSTRUCTION = 'Write every word in Khmer script only -- spell out any English word, abbreviation or number phonetically in Khmer letters (for example AI as "អេ អាយ") instead of leaving Latin letters, because the Khmer-only text-to-speech voice cannot read Latin script and will switch languages mid-sentence on any word left unspelled.';
 export const KHMER_VIDEO_COPY_DIRECTION = 'Sound like a Cambodian person explaining something useful to a friend. Start with a specific observation or practical action from the scene, then add one concrete detail the viewer can see or use. Let the final words follow naturally from that detail; do not force a sales call to action. Use familiar spoken Khmer, not translated marketing phrases, generic greetings, vague praise, invented offers or repeated ideas. For cooking videos, explain a real cooking step rather than selling the food.';
 
+// KHMER_VIDEO_COPY_DIRECTION alone still reads the same way across different
+// generations for similar-sounding products, because it always points the
+// model at the same single opening move. This rotates just the emotional/
+// delivery angle on top of that fixed direction so repeated videos for
+// similar scenes don't all come out sounding identical. Picked fresh per
+// narration render -- callers append the result, they never cache it.
+const KHMER_VIDEO_ANGLE_VARIANTS = [
+  'Lead with quiet curiosity about what happens next in the scene.',
+  'Lead with a short, relatable comparison to an everyday moment.',
+  'Lead with calm confidence in the result the viewer can see.',
+  'Lead with a warm, personal tone, as if sharing a useful tip.',
+  'Lead with genuine enthusiasm about the one specific detail shown.',
+  'Lead with a plain, matter-of-fact statement of what this does.',
+];
+export const khmerVideoAngleVariant = () => KHMER_VIDEO_ANGLE_VARIANTS[Math.floor(Math.random() * KHMER_VIDEO_ANGLE_VARIANTS.length)];
+
 export function isKhmerOnlyNarration(value) {
   const script = String(value || '').trim();
   return /\p{Script=Khmer}/u.test(script)
