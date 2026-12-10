@@ -59,6 +59,22 @@ describe('Content Plan publishing', () => {
     expect(mock.tiktokQueue).not.toHaveBeenCalled();
   });
 
+  it('queues an image to TikTok too once the owner has consented', async () => {
+    const { db, posts } = fakeDb({
+      userId: 'owner', type: 'image', status: 'PROCESSING', autoPublishDestinations: true, topic: 'Poster',
+      tiktokDirectPostConsent: true, tiktokCommercialDisclosure: true, tiktokOwnBrand: true,
+    });
+    const result = await queueContentPlanDestinations(db, 'image-tiktok-1', 'https://example.com/poster.jpg', {});
+    expect(result.queued).toEqual(['TELEGRAM', 'FACEBOOK', 'TIKTOK']);
+    expect(posts.get('plan-image-tiktok-1-tiktok')).toMatchObject({
+      platform: 'TIKTOK', mediaType: 'photo', mediaUrl: 'https://example.com/poster.jpg',
+      videoUrl: '', publishMode: 'TIKTOK_DIRECT_POST',
+    });
+    expect(posts.get('plan-image-tiktok-1-tiktok').directPostOptions).toMatchObject({
+      consent: true, privacyLevel: 'PUBLIC_TO_EVERYONE', ownBrand: true,
+    });
+  });
+
   it('never queues a video if speech has not passed review', async () => {
     const { db, posts } = fakeDb({ userId: 'owner', type: 'video', status: 'PROCESSING', autoPublishDestinations: true, speechVerification: { passed: false } });
     expect(await queueContentPlanDestinations(db, 'video-1', 'https://example.com/video.mp4', {})).toMatchObject({ skipped: 'speech_not_verified' });

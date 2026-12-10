@@ -1238,9 +1238,9 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
               scriptEditedByUser: item.scriptEditedByUser,
               performanceStyle: item.performanceStyle,
               productImageUrl: item.productImageUrl,
-              tiktokDirectPostConsent: item.type === 'video' && planTikTokConsent,
-              tiktokCommercialDisclosure: item.type === 'video',
-              tiktokOwnBrand: item.type === 'video',
+              tiktokDirectPostConsent: planTikTokConsent,
+              tiktokCommercialDisclosure: true,
+              tiktokOwnBrand: true,
             })),
           }),
       });

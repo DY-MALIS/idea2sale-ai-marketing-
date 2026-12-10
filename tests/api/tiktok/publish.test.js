@@ -293,6 +293,37 @@ it('sends scheduled Direct Post settings to TikTok and queues a final-status che
   expect(mockScheduleQstash).toHaveBeenCalledWith(null, 'scheduled-1', expect.any(Date));
 });
 
+it('publishes a scheduled Content Plan photo as a TikTok photo post, not a video', async () => {
+  const directPostOptions = { privacyLevel: 'PUBLIC_TO_EVERYONE', consent: true, ownBrand: true, commercialDisclosure: true };
+  mockClaimPendingPost.mockResolvedValue({ post: {
+    mediaType: 'photo', mediaUrl: 'https://cdn.example.com/poster.jpg', content: 'Scheduled poster caption',
+    userId: 'owner-1', publishMode: 'TIKTOK_DIRECT_POST', directPostOptions,
+  } });
+  mockFindRecentDuplicate.mockResolvedValue(null);
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    const target = String(url);
+    if (target.includes('/creator_info/query/')) return {
+      ok: true, json: async () => ({ data: { privacy_level_options: ['PUBLIC_TO_EVERYONE'] }, error: { code: 'ok' } }),
+    };
+    if (target.includes('/publish/content/init/')) {
+      const body = JSON.parse(options.body);
+      expect(body.media_type).toBe('PHOTO');
+      expect(body.source_info).toMatchObject({ source: 'PULL_FROM_URL', photo_images: ['https://cdn.example.com/poster.jpg'] });
+      expect(body.post_info).toMatchObject({ title: 'Scheduled poster caption', privacy_level: 'PUBLIC_TO_EVERYONE', brand_organic_toggle: true });
+      expect(body.post_info).not.toHaveProperty('disable_duet');
+      return { ok: true, json: async () => ({ data: { publish_id: 'photo-scheduled' }, error: { code: 'ok' } }) };
+    }
+    throw new Error(`Unexpected fetch to ${target}`);
+  }));
+  const update = vi.fn();
+  const result = await deliverOneScheduledTikTokPost({}, { id: 'scheduled-photo-1', update }, 'token');
+  expect(result).toMatchObject({ ok: true, publishId: 'photo-scheduled' });
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'SUBMITTED', tiktokDeliveryMode: 'direct' }));
+  expect(mockRecordTikTokPostSync).toHaveBeenCalledWith({}, expect.objectContaining({
+    videoUrl: 'https://cdn.example.com/poster.jpg', mediaType: 'photo',
+  }));
+});
+
 it('marks a submitted Direct Post published only after TikTok confirms completion', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     expect(String(url)).toContain('/publish/status/fetch/');
