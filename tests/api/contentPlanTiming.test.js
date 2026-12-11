@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { contentPlanLeadMs, contentPlanTiming, nextContentPlanQuotaTiming } from '../../api/_contentPlanTiming.js';
+import { contentPlanCheckpointMs, contentPlanLeadMs, contentPlanNotBefore, contentPlanTiming, nextContentPlanQuotaTiming } from '../../api/_contentPlanTiming.js';
 
 describe('Content Plan timing', () => {
+  it('keeps QStash delays under seven days and uses checkpoints for distant posts', () => {
+    const now = Date.parse('2026-12-11T00:00:00Z');
+    expect(contentPlanCheckpointMs).toBe(6 * 24 * 60 * 60_000);
+    expect(contentPlanNotBefore('2026-12-19T14:55:00Z', now)).toBe(Date.parse('2026-12-17T00:00:00Z') / 1000);
+    expect(contentPlanNotBefore('2026-12-12T14:55:00Z', now)).toBe(Date.parse('2026-12-12T14:55:00Z') / 1000);
+    expect(contentPlanNotBefore('2026-12-10T14:55:00Z', now)).toBe((now + 1000) / 1000);
+  });
+  it('reaches the chosen posting time through a full month of checkpoints', () => {
+    const due = Date.parse('2027-01-10T14:00:00Z');
+    let now = Date.parse('2026-12-11T00:00:00Z');
+    const checkpoints = [];
+    while (now < due) {
+      const next = contentPlanNotBefore(new Date(due).toISOString(), now) * 1000;
+      expect(next).toBeGreaterThan(now);
+      expect(next - now).toBeLessThanOrEqual(contentPlanCheckpointMs);
+      checkpoints.push(next);
+      now = next;
+    }
+    expect(checkpoints).toHaveLength(6);
+    expect(checkpoints.at(-1)).toBe(due);
+  });
   it('starts images five minutes early and videos fifteen minutes early', () => {
     const due = '2026-11-09T06:00:00.000Z';
     expect(contentPlanLeadMs('image')).toBe(5 * 60_000);

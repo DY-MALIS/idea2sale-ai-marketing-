@@ -24,7 +24,7 @@ import { telegramRetryPlan } from '../_telegramRetry.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
 import { deleteGeneratedAsset, deleteRejectedPlanMedia, generatedAsset } from '../_contentPlanMedia.js';
 import { contentPlanDay } from '../_contentPlanQuota.js';
-import { contentPlanLeadMs } from '../_contentPlanTiming.js';
+import { contentPlanLeadMs, repairMissingContentPlanStarts } from '../_contentPlanTiming.js';
 import { claimScheduledPlanItem, sendQuotaNotice } from '../_contentPlanClaim.js';
 import reviewVideoHandler from './_review-video.js';
 import { createCloudinaryUploadAuth } from '../_cloudinaryStorage.js';
@@ -817,6 +817,9 @@ export default async function handler(req, res) {
 
   try {
     const db = initFirebaseAdmin();
+    if (!requestedPlanStartId && !req.query?.planVideoId && new Date().getUTCMinutes() < 10) {
+      await repairMissingContentPlanStarts(db).catch((error) => console.error('Content Plan trigger repair scan failed:', error));
+    }
     if (!requestedPlanStartId && !req.query?.planVideoId) {
       await releaseApprovalHeldPosts(db).catch((error) => console.error('Could not release legacy approval holds:', error?.message || error));
       for (const status of ['DELETING', 'DELETE_FAILED']) {

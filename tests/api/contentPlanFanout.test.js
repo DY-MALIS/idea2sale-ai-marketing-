@@ -95,6 +95,26 @@ describe('Content Plan publishing', () => {
     expect(posts.get('plan-video-2-tiktok').directPostOptions).toMatchObject({ consent: true, privacyLevel: 'PUBLIC_TO_EVERYONE', ownBrand: true });
   });
 
+  it('keeps all four video destinations on the owner and posting time chosen in the plan', async () => {
+    vi.useFakeTimers().setSystemTime('2026-12-20T13:45:00Z');
+    const due = '2026-12-20T14:00:00.000Z';
+    const { db, posts } = fakeDb({
+      userId: 'customer-2', type: 'video', status: 'PROCESSING', autoPublishDestinations: true,
+      speechVerification: { passed: true }, tiktokDirectPostConsent: true,
+      approvalDueAt: due, topic: 'Chosen campaign',
+    });
+    await queueContentPlanDestinations(db, 'month-video', 'https://example.com/video.mp4', {});
+    for (const platform of ['telegram', 'youtube', 'facebook', 'tiktok']) {
+      expect(posts.get(`plan-month-video-${platform}`)).toMatchObject({
+        userId: 'customer-2', content: 'Chosen campaign', scheduledTime: due,
+      });
+    }
+    expect(mock.telegramQueue.mock.calls[0][2].toISOString()).toBe(due);
+    expect(mock.youtubeQueue.mock.calls[0][2].toISOString()).toBe(due);
+    expect(mock.facebookQueue.mock.calls[0][1].toISOString()).toBe(due);
+    expect(mock.tiktokQueue.mock.calls[0][2].toISOString()).toBe(due);
+  });
+
   it('releases a matching legacy plan post from Telegram approval on retry', async () => {
     const { db, posts } = fakeDb({ userId: 'owner', type: 'image', status: 'PROCESSING', autoPublishDestinations: true, topic: 'Photo' });
     posts.set('plan-image-legacy-telegram', {

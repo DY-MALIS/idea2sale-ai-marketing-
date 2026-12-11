@@ -28,6 +28,7 @@ import { wantsSilentVideo } from '../../shared/videoSpeech.js';
 import { replaceVideoNarration } from '../_videoNarrationMux.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
 import { assetFromUrl, generatedAsset } from '../_contentPlanMedia.js';
+import { rearmEarlyContentPlanStart } from '../_contentPlanTiming.js';
 
 // A stuck/broken video job should not poll forever: 40 attempts at the
 // default ~20s spacing is roughly 13 minutes, comfortably past how long a
@@ -360,6 +361,17 @@ export default async function handler(req, res) {
   }
 
   if (payload?.runContentPlan === true || payload?.contentPlanStartId) {
+    if (payload?.contentPlanStartId) {
+      try {
+        const itemId = String(payload.contentPlanStartId);
+        if (await rearmEarlyContentPlanStart(itemId, initFirebaseAdmin())) {
+          return res.status(200).json({ ok: true, checkpoint: true });
+        }
+      } catch (error) {
+        console.error('Content Plan checkpoint could not be re-armed:', error);
+        return res.status(500).json({ error: 'Could not re-arm the Content Plan trigger.' });
+      }
+    }
     // The QStash signature has been verified above. Reuse the existing cron
     // runner so image generation, approval, limits and retries have one path.
     return runScheduled({
