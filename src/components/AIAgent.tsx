@@ -21,6 +21,7 @@ import { isContentPlanEditFollowup, isContentPlanEditPronounFollowup, isContentP
 import { shouldCompleteVoiceAutomation } from '../../shared/voiceAutomationSession.js';
 import { isContentPlanCreationRequest, isTextContentCreationRequest, shouldClassifyCreativeMedia } from '../../shared/agentIntent.js';
 import { compareKhmerTranscript } from '../../shared/videoSpeech.js';
+import { contentPlanSpreadsheetCellText } from '../../shared/contentPlanWeekdays.js';
 
 const DEMO_AGENT_CONVERSATION_STORAGE_KEY = 'demo_agent_conversation';
 // Keep recent agent work visible long enough for users to return and reuse it.
@@ -1123,7 +1124,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
         // the AI extraction prompt, not parsed as strict RFC CSV, so it
         // doesn't need quoting/escaping for cells containing commas.
         const planText = sheets
-          .map(({ sheet, data }) => `--- Sheet: ${sheet} ---\n${data.map((row) => row.map((cell) => String(cell ?? '')).join(',')).join('\n')}`)
+          .map(({ sheet, data }) => `--- Sheet: ${sheet} ---\n${data.map((row) => row.map(contentPlanSpreadsheetCellText).join(',')).join('\n')}`)
           .join('\n\n');
         await runPlanExtraction({ planText });
       } catch (error: any) {

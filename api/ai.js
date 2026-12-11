@@ -49,6 +49,7 @@ import { ensureVideoImageDataUrl } from './_videoReferenceImage.js';
 import { buildPhotoVideoPlanPrompt, parsePhotoVideoPlan } from './_photoVideoPlan.js';
 import { isVideoImagePrivacyRejection } from './_videoImageRejection.js';
 import { foodPreparationGuidance } from '../shared/foodCreativeGuidance.js';
+import { anchorWeeklyContentPlanRows } from '../shared/contentPlanWeekdays.js';
 import { imageEditScopeForPrompt } from '../shared/posterIntent.js';
 import { billingCategoryForAction, videoCreditCost } from '../shared/billingPlans.js';
 import { billingEnabled, billingDenial, recordBillingUsage } from './_billing.js';
@@ -2168,7 +2169,7 @@ Response rules:
       // calendar tab) is much larger than a single sheet, but still small
       // relative to what the text model can take -- keep enough of it that
       // a calendar tab appearing after other tabs doesn't get truncated away.
-      planText = planText.slice(0, 60000);
+      planText = anchorWeeklyContentPlanRows(planText.slice(0, 60000));
 
       const planRequest = {
         // Gemini, not the default text model -- the video prompt below embeds a
