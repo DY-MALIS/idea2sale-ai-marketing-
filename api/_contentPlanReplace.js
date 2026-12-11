@@ -2,6 +2,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { FieldValue } from 'firebase-admin/firestore';
 import { initFirebaseAdmin } from './_firebaseAdmin.js';
 import { cancelContentPlanStart, contentPlanTiming, scheduleContentPlanStart } from './_contentPlanTiming.js';
+import { notifyAdmins } from './_alert.js';
 
 const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
 const validTime = (value) => value == null || value === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value));
@@ -107,11 +108,15 @@ export default async function replaceContentPlan(req, res) {
             voiceOverWanted: true,
             voiceOverMode: 'edge-seedance',
             productImageUrl: String(item.productImageUrl || '').slice(0, 2000),
-            tiktokDirectPostConsent: item.tiktokDirectPostConsent === true,
-            tiktokCommercialDisclosure: item.tiktokCommercialDisclosure === true,
-            tiktokOwnBrand: item.tiktokOwnBrand === true,
-            tiktokBrandedContent: item.tiktokBrandedContent === true,
           }),
+          // Content Plan images (poster/photo items) are now also eligible for
+          // TikTok auto-publish as a photo post, same as videos -- these must
+          // not be confined to the video-only branch above, or an owner's
+          // plan-wide TikTok consent would silently never reach an image item.
+          tiktokDirectPostConsent: item.tiktokDirectPostConsent === true,
+          tiktokCommercialDisclosure: item.tiktokCommercialDisclosure === true,
+          tiktokOwnBrand: item.tiktokOwnBrand === true,
+          tiktokBrandedContent: item.tiktokBrandedContent === true,
           status: 'PENDING',
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -126,7 +131,15 @@ export default async function replaceContentPlan(req, res) {
       const outcomes = await Promise.allSettled(createdItems.map((item) => scheduleContentPlanStart(item.id, item.nextGenerationAt, db)));
       if (outcomes.some((outcome) => outcome.status === 'rejected')) throw outcomes.find((outcome) => outcome.status === 'rejected').reason;
     } catch (error) {
+      const message = error?.message || String(error);
       console.error('Content plan wake-up scheduling failed:', error);
+      // Unlike TikTok/YouTube/Facebook auto-publish, there is no periodic
+      // fallback poller for Content Plan generation triggers -- a QStash
+      // failure here means this plan silently never generates on its own
+      // until someone notices. The saving owner only sees a generic warning
+      // (never the raw error), so this is the only place that failure
+      // becomes visible to anyone who can actually fix it.
+      await notifyAdmins(`Content Plan wake-up scheduling failed for owner ${owner.uid} (plan ${replacementId}): ${message}`);
       schedulingWarning = 'The plan was saved, but its automatic trigger could not be scheduled. Contact support before relying on its posting time.';
     }
     return res.status(200).json({ ok: true, savedCount: items.length, replacedCount, schedulingWarning });

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ verify: vi.fn(), db: null, schedule: vi.fn(), cancel: vi.fn() }));
+const mocks = vi.hoisted(() => ({ verify: vi.fn(), db: null, schedule: vi.fn(), cancel: vi.fn(), notify: vi.fn() }));
 vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ verifyIdToken: mocks.verify }) }));
 vi.mock('../../api/_firebaseAdmin.js', () => ({ initFirebaseAdmin: () => mocks.db }));
 vi.mock('../../api/_contentPlanTiming.js', async (importOriginal) => ({
   ...await importOriginal(), scheduleContentPlanStart: mocks.schedule, cancelContentPlanStart: mocks.cancel,
 }));
+vi.mock('../../api/_alert.js', () => ({ notifyAdmins: mocks.notify }));
 const { default: handler } = await import('../../api/_contentPlanReplace.js');
 
 const response = () => ({
@@ -20,6 +21,52 @@ describe('replace content plan', () => {
     mocks.verify.mockReset().mockResolvedValue({ uid: 'owner-1' });
     mocks.schedule.mockReset().mockResolvedValue({ messageId: 'queued' });
     mocks.cancel.mockReset().mockResolvedValue(undefined);
+    mocks.notify.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('warns and alerts admins when the wake-up trigger fails to schedule -- there is no fallback poller for this', async () => {
+    mocks.schedule.mockRejectedValue(new Error('QSTASH_TOKEN is not configured.'));
+    const collection = { doc: () => ({ id: 'new-1' }), where: () => ({ kind: 'owner-query' }) };
+    mocks.db = {
+      collection: (name) => name === 'scheduled_posts' ? { where: () => ({ kind: 'posts-query' }) } : collection,
+      runTransaction: async (callback) => callback({
+        get: async (query) => ({ docs: query.kind === 'posts-query' ? [] : [] }),
+        delete: vi.fn(), update: vi.fn(), create: vi.fn(),
+      }),
+    };
+    const res = response();
+    await handler({
+      method: 'POST', headers: { authorization: 'Bearer token' },
+      body: { items: [{ scheduledDate: '2026-11-10', type: 'image', topic: 'New', prompt: 'New image' }] },
+    }, res);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.schedulingWarning).toMatch(/could not be scheduled/);
+    expect(mocks.notify).toHaveBeenCalledWith(expect.stringContaining('QSTASH_TOKEN is not configured.'));
+    expect(mocks.notify).toHaveBeenCalledWith(expect.stringContaining('owner-1'));
+  });
+
+  it('writes TikTok consent fields for an image item, not just video (PR #40 depends on this)', async () => {
+    const creates = [];
+    const collection = { doc: () => ({ id: 'new-1' }), where: () => ({ kind: 'owner-query' }) };
+    mocks.db = {
+      collection: (name) => name === 'scheduled_posts' ? { where: () => ({ kind: 'posts-query' }) } : collection,
+      runTransaction: async (callback) => callback({
+        get: async (query) => ({ docs: query.kind === 'posts-query' ? [] : [] }),
+        delete: vi.fn(), update: vi.fn(), create: (ref, fields) => creates.push({ ref, fields }),
+      }),
+    };
+    const res = response();
+    await handler({
+      method: 'POST', headers: { authorization: 'Bearer token' },
+      body: { items: [{
+        scheduledDate: '2026-11-10', type: 'image', topic: 'Poster', prompt: 'New poster',
+        tiktokDirectPostConsent: true, tiktokCommercialDisclosure: true, tiktokOwnBrand: true,
+      }] },
+    }, res);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(creates[0].fields).toMatchObject({
+      type: 'image', tiktokDirectPostConsent: true, tiktokCommercialDisclosure: true, tiktokOwnBrand: true,
+    });
   });
 
   it('atomically removes all old plan items before the new plan becomes visible', async () => {
