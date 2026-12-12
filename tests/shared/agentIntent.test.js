@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { isContentPlanCreationRequest, isStandaloneAudioRequest, isTextContentCreationRequest, isVideoCreationFromPlanRequest, shouldClassifyCreativeMedia } from '../../shared/agentIntent.js';
+import { hasCreativeMediaReference, isContentPlanCreationRequest, isStandaloneAudioRequest, isTextContentCreationRequest, isVideoCreationFromPlanRequest, shouldClassifyCreativeMedia } from '../../shared/agentIntent.js';
 
 it('routes spoken text content creation to a visible agent response', () => {
   expect(isTextContentCreationRequest('បង្កើត content សម្រាប់ហាងកាហ្វេ')).toBe(true);
@@ -50,4 +50,20 @@ it('does not run the media classifier for ordinary follow-ups after a past video
   expect(shouldClassifyCreativeMedia('Go ahead', history)).toBe(true);
   expect(shouldClassifyCreativeMedia('With Khmer narration', history)).toBe(true);
   expect(shouldClassifyCreativeMedia('Go ahead', 'User: Create a video of coffee\nAssistant: The video is starting.\nUser: Thanks\nAssistant: You are welcome.')).toBe(false);
+});
+
+it('recognizes natural Khmer image and video commands across chat and server routing', () => {
+  for (const command of [
+    'ចង់បានរូបភាពស្អាតមួយសម្រាប់ហាងកាហ្វេ',
+    'សុំវីដេអូពាណិជ្ជកម្មមួយសម្រាប់ DG Academy',
+    'សូម generate រូបមួយសម្រាប់ Facebook',
+    'បង្កើតវីឌេអូនិយាយខ្មែរអំពី AI',
+    'បង្កើតវីឌីអូខ្លីអំពីផលិតផលនេះ',
+  ]) {
+    expect(shouldClassifyCreativeMedia(command)).toBe(true);
+    expect(hasCreativeMediaReference(command)).toBe(true);
+  }
+  expect(shouldClassifyCreativeMedia('សូមពន្យល់អំពីរូបភាពនេះ')).toBe(false);
+  expect(shouldClassifyCreativeMedia('How do I create an image?')).toBe(false);
+  expect(shouldClassifyCreativeMedia('បង្កើតរូបមន្តសម្រាប់ការគណនា')).toBe(false);
 });

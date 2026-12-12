@@ -194,6 +194,34 @@ it('hands a complete image command to the generator after one classifier call', 
   expect(mocks.text).toHaveBeenCalledTimes(1);
 });
 
+it('hands a colloquial Khmer image request to the generator', async () => {
+  mocks.text.mockResolvedValue(JSON.stringify({
+    ready: true, kind: 'image', imageMode: 'poster', platform: 'Facebook', aspectRatio: '1:1',
+    prompt: 'A premium real-camera photo of fresh coffee served in a Cambodian cafe with clean space for typography',
+    headline: 'កាហ្វេស្រស់', cta: 'សាកថ្ងៃនេះ', missing: '',
+  }));
+  const res = responseRecorder();
+  await handler({ method: 'POST', headers: {}, body: {
+    action: 'socialAgent', message: 'ចង់បានរូបភាពស្អាតមួយសម្រាប់ហាងកាហ្វេ', detectedLanguage: 'km',
+  } }, res);
+  expect(res.body.automation).toMatchObject({ ready: true, kind: 'image', imageMode: 'poster' });
+  expect(mocks.text).toHaveBeenCalledTimes(1);
+});
+
+it('hands a Khmer video request with a common spelling variant to the generator', async () => {
+  mocks.text.mockResolvedValue(JSON.stringify({
+    ready: true, kind: 'video', platform: 'Facebook', aspectRatio: '9:16', duration: 8,
+    prompt: 'A Cambodian instructor demonstrates an AI workflow in a bright classroom without visible text',
+    voiceOverWanted: false, voiceOverText: '', missing: '',
+  }));
+  const res = responseRecorder();
+  await handler({ method: 'POST', headers: {}, body: {
+    action: 'socialAgent', message: 'សុំវីឌេអូស្ងាត់មួយអំពីការប្រើ AI', detectedLanguage: 'km',
+  } }, res);
+  expect(res.body.automation).toMatchObject({ ready: true, kind: 'video', voiceOverWanted: false });
+  expect(mocks.text).toHaveBeenCalledTimes(1);
+});
+
 it('continues a video brief after the user answers the narration question', async () => {
   mocks.text.mockResolvedValue(JSON.stringify({
     ready: true, kind: 'video', platform: 'TikTok', aspectRatio: '9:16', duration: 8,
@@ -260,18 +288,36 @@ it('preserves an explicit silent video choice through Agent classification', asy
   expect(res.body.automation).toMatchObject({ ready: true, kind: 'video', voiceOverWanted: false, voiceOverText: '' });
 });
 
-it('returns the missing-detail question for an incomplete spoken video command', async () => {
-  mocks.text.mockResolvedValue(JSON.stringify({
+it('prepares narration and starts a video when the user did not specify a voice choice', async () => {
+  mocks.text.mockResolvedValueOnce(JSON.stringify({
     ready: false, kind: 'video', platform: 'General',
     prompt: 'Photorealistic Cambodian instructor demonstrating a training workflow in a classroom, no readable text',
     voiceOverWanted: null, voiceOverText: '', missing: 'Should the video have Khmer narration or be silent?',
-  }));
+  })).mockResolvedValueOnce('Discover a practical way to use AI in your daily work.');
   const res = responseRecorder();
   await handler({ method: 'POST', headers: {}, body: {
     action: 'voiceAutomationCheck', message: 'Create a video about our training', detectedLanguage: 'en',
   } }, res);
 
-  expect(res.body.automation).toMatchObject({ ready: false, kind: 'video', missing: 'Should the video have Khmer narration or be silent?' });
+  expect(res.body.automation).toMatchObject({ ready: true, kind: 'video', voiceOverWanted: true,
+    voiceOverText: 'Discover a practical way to use AI in your daily work.', missing: '' });
+  expect(mocks.text).toHaveBeenCalledTimes(2);
+});
+
+it('prepares Khmer narration for a Khmer video command with no voice choice', async () => {
+  mocks.text.mockResolvedValue(JSON.stringify({
+    ready: false, kind: 'video', platform: 'General', duration: 8,
+    prompt: 'A Cambodian trainer demonstrates a practical AI workflow in a bright classroom without readable text',
+    voiceOverWanted: null, voiceOverText: '', missing: 'តើអ្នកចង់ឲ្យវីដេអូមានសំឡេងនិយាយឬទេ?',
+  }));
+  mocks.narration.mockResolvedValue('ស្វែងយល់ពីរបៀបប្រើបច្ចេកវិទ្យាឆ្លាតវៃក្នុងការងារប្រចាំថ្ងៃ។');
+  const res = responseRecorder();
+  await handler({ method: 'POST', headers: {}, body: {
+    action: 'socialAgent', message: 'សុំវីឌេអូអំពីការប្រើ AI ក្នុងការងារ', detectedLanguage: 'km',
+  } }, res);
+  expect(res.body.automation).toMatchObject({ ready: true, kind: 'video', voiceOverWanted: true,
+    voiceOverText: 'ស្វែងយល់ពីរបៀបប្រើបច្ចេកវិទ្យាឆ្លាតវៃក្នុងការងារប្រចាំថ្ងៃ។', missing: '' });
+  expect(mocks.narration).toHaveBeenCalledOnce();
 });
 
 it('does not claim generation started while the automatic creation switch is off', async () => {
