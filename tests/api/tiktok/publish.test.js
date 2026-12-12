@@ -48,6 +48,7 @@ vi.mock('../../../api/_firebaseAdmin.js', () => ({
   initFirebaseAdmin: mockInitFirebaseAdmin,
 }));
 vi.mock('../../../api/_audit.js', () => ({ logAudit: mockLogAudit }));
+vi.mock('../../../api/_manualPublishClaim.js', () => ({ claimManualPublish: vi.fn().mockResolvedValue({}), completeManualPublish: vi.fn() }));
 vi.mock('../../../api/_telegramClaim.js', () => ({
   claimPendingPost: mockClaimPendingPost,
   findRecentDuplicateTikTokPost: mockFindRecentDuplicate,

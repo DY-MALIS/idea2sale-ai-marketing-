@@ -24,6 +24,7 @@ vi.mock('../../../api/_openrouter.js', async (importOriginal) => ({
   generateOpenRouterImage: planMocks.image,
 }));
 vi.mock('../../../api/_audit.js', () => ({ logAudit: planMocks.logAudit }));
+vi.mock('../../../api/_manualPublishClaim.js', () => ({ claimManualPublish: vi.fn().mockResolvedValue({}), completeManualPublish: vi.fn() }));
 vi.mock('../../../api/_contentPlanClaim.js', () => ({ claimScheduledPlanItem: planMocks.claimPlan, sendQuotaNotice: vi.fn() }));
 vi.mock('../../../api/_firebaseAdmin.js', () => ({ initFirebaseAdmin: () => planMocks.db || mockGetFirestore() }));
 // Connection preflight is covered in telegramConnection.test.js. Keep this
@@ -52,7 +53,7 @@ vi.mock('firebase-admin/firestore', async (importOriginal) => ({
   getFirestore: mockGetFirestore,
 }));
 
-const { default: scheduledHandler, GENERATED_VIDEO_STATUSES, isStalledContentPlanVideoStart, applyImageKitDeliveryTransform, applyImageKitLogoOverlay, escapeTelegramHtml, formatTelegramHtml, postTelegramMessage, sendTelegram, telegramMediaUrlFor, telegramTextFor, truncateForTelegram } =
+const { default: scheduledHandler, GENERATED_VIDEO_STATUSES, isStalledContentPlanImage, isStalledContentPlanVideoStart, applyImageKitDeliveryTransform, applyImageKitLogoOverlay, escapeTelegramHtml, formatTelegramHtml, postTelegramMessage, sendTelegram, telegramMediaUrlFor, telegramTextFor, truncateForTelegram } =
   await import('../../../api/telegram/run-scheduled.js');
 
 const originalEnv = { ...process.env };
@@ -98,6 +99,13 @@ const okTelegramResponse = () => ({
 
 it('counts videos waiting for human review against the daily generation quota', () => {
   expect(GENERATED_VIDEO_STATUSES).toEqual(['DONE', 'PROCESSING', 'REVIEW', 'READY']);
+});
+
+it('recognizes an interrupted image claim after the function timeout window', () => {
+  const processingAt = { toMillis: () => 1000 };
+  expect(isStalledContentPlanImage({ status: 'PROCESSING', type: 'image', processingAt }, 601001)).toBe(true);
+  expect(isStalledContentPlanImage({ status: 'DONE', type: 'image', processingAt }, 601001)).toBe(false);
+  expect(isStalledContentPlanImage({ status: 'PROCESSING', type: 'video', processingAt }, 601001)).toBe(false);
 });
 
 it('does not mint new guest tokens after guest sign-in was removed', async () => {
@@ -647,7 +655,10 @@ describe('sendTelegram destination resolution', () => {
     await sendTelegram({ userId: 'customer', content: 'hello' }, db);
 
     expect(fetchSpy.mock.calls[0][0]).toContain('botshared-token');
-    expect(JSON.parse(fetchSpy.mock.calls[0][1].body).chat_id).toBe('-1004495121549');
+    const payload = JSON.parse(fetchSpy.mock.calls[0][1].body);
+    expect(payload.chat_id).toBe('-1004495121549');
+    expect(payload.text).toContain('Customer');
+    expect(payload.text).toContain('https://t.me/dgacademy_official_bot?start=b_customer');
   });
 
   it('requires the owner profile instead of using a shared channel', async () => {

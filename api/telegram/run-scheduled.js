@@ -8,6 +8,7 @@ import { Client as QStashClient } from '@upstash/qstash';
 import sharp from 'sharp';
 import { logAudit } from '../_audit.js';
 import { claimPendingPost, findRecentDuplicateTelegramPost } from '../_telegramClaim.js';
+import { claimManualPublish, completeManualPublish } from '../_manualPublishClaim.js';
 import { releaseApprovalHeldPosts } from '../_directPublishingMigration.js';
 import { getScheduledCallbackBaseUrl } from '../_callbackUrl.js';
 import { notifyAdmins } from '../_alert.js';
@@ -18,7 +19,7 @@ import { preparePlanVideoSpeech } from '../_videoSpeech.js';
 import { generateKhmerSpeech } from '../_khmerNarration.js';
 import { applyPosterTextOverlay } from '../_posterOverlay.js';
 import { getUntransformedImageKitVideoUrl } from '../../shared/imageKitUrl.js';
-import { resolveTelegramDestination as resolveAccountTelegramDestination } from '../_telegramDestination.js';
+import { attributeSharedTelegramPost, resolveTelegramDestination as resolveAccountTelegramDestination } from '../_telegramDestination.js';
 import { validateTelegramConnection, telegramFailure, TelegramConnectionError } from '../_telegramConnection.js';
 import { telegramRetryPlan } from '../_telegramRetry.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
@@ -52,6 +53,12 @@ const updateActivePlanItem = (db, ref, fields) => db.runTransaction(async (tx) =
 export const isStalledContentPlanVideoStart = (item, nowMs = Date.now()) => {
   const startedAtMs = item?.processingAt?.toMillis?.();
   return item?.status === 'PROCESSING' && item?.type === 'video' && !item?.videoJobId
+    && typeof startedAtMs === 'number' && nowMs - startedAtMs > 10 * 60 * 1000;
+};
+
+export const isStalledContentPlanImage = (item, nowMs = Date.now()) => {
+  const startedAtMs = item?.processingAt?.toMillis?.();
+  return item?.status === 'PROCESSING' && item?.type === 'image'
     && typeof startedAtMs === 'number' && nowMs - startedAtMs > 10 * 60 * 1000;
 };
 
@@ -371,6 +378,11 @@ const createScheduledTelegramPost = async (req, res) => {
     return res.status(409).json({ error: 'Check the Telegram bot and channel in Business Profile before scheduling.' });
   }
   try {
+    await attributeSharedTelegramPost(db, decoded.uid, destination.chatId, content);
+  } catch (error) {
+    return res.status(409).json({ error: error?.message || 'Save a business name before scheduling to the shared Telegram channel.' });
+  }
+  try {
     await validateTelegramConnection(destination);
   } catch (error) {
     const failure = telegramFailure(error);
@@ -479,9 +491,14 @@ export const postTelegramMessage = async (req, res) => {
 
   try {
     const hasMedia = !!(mediaUrl || mediaDataUrl);
-    const text = telegramTextFor(rawText, hasMedia ? TELEGRAM_CAPTION_LIMIT : TELEGRAM_MESSAGE_LIMIT);
+    const attributedText = await attributeSharedTelegramPost(db, decoded.uid, chatId, rawText);
+    const text = telegramTextFor(attributedText, hasMedia ? TELEGRAM_CAPTION_LIMIT : TELEGRAM_MESSAGE_LIMIT);
+    const publishClaim = mediaType === 'video' && hasMedia
+      ? await claimManualPublish(db, decoded.uid, 'TELEGRAM_VIDEO', mediaUrl || mediaDataUrl)
+      : null;
     if (mediaUrl && !mediaDataUrl && mediaType === 'video') {
       const { messageId } = await uploadTelegramMediaUrl({ token, chatId, mediaUrl, mediaType, caption: text });
+      await completeManualPublish(publishClaim, { messageId, chatId });
       return res.status(200).json({ ok: true, messageId });
     }
     const method = hasMedia
@@ -545,6 +562,7 @@ export const postTelegramMessage = async (req, res) => {
 
     if (mediaUrl && (!telegramRes.ok || !data.ok)) {
       const uploaded = await uploadTelegramMediaUrl({ token, chatId, mediaUrl, mediaType, caption: text });
+      await completeManualPublish(publishClaim, { messageId: uploaded.messageId, chatId });
       return res.status(200).json({ ok: true, messageId: uploaded.messageId });
     }
 
@@ -557,12 +575,14 @@ export const postTelegramMessage = async (req, res) => {
       return res.status(502).json({ error: 'Telegram did not confirm a message ID. Check the channel before retrying.' });
     }
 
+    await completeManualPublish(publishClaim, { messageId: data.result.message_id, chatId });
+
     return res.status(200).json({
       ok: true,
       messageId: data.result.message_id
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error?.status || 500).json({
       error: error?.message || 'Telegram publish failed.'
     });
   }
@@ -585,13 +605,7 @@ export const sendTelegram = async (post, db) => {
   }
   await validateTelegramConnection({ token, chatId });
 
-  let rawText = String(post.content || '').trim();
-  if (post.approvalRequired === true && chatId === String(process.env.TELEGRAM_SHARED_CHANNEL_ID || '').trim()) {
-    const profile = (await db.collection('business_profiles').doc(post.userId).get()).data() || {};
-    const businessName = String(profile.businessName || '').trim();
-    if (!businessName) throw new Error('Save a business name before publishing to the shared Telegram channel.');
-    rawText = `${businessName}\nChat: https://t.me/dgacademy_official_bot?start=b_${post.userId}${rawText ? `\n\n${rawText}` : ''}`;
-  }
+  const rawText = await attributeSharedTelegramPost(db, post.userId, chatId, post.content);
   const mediaType = String(post.mediaType || '').trim().toLowerCase();
   // Uploaded videos use original bytes to avoid ImageKit's transformation quota;
   // generated videos retain any substantive narration or logo transforms.
@@ -932,6 +946,33 @@ export default async function handler(req, res) {
       });
     }));
 
+    // Image generation runs inside one function call. If that call crashes or
+    // times out, no poller owns the claimed row. Mark it failed once the
+    // maximum function duration has passed, without starting a second paid
+    // generation or risking a duplicate Telegram post.
+    const processingImages = requestedPlanStartId ? { docs: [] } : await db
+      .collection('content_plan_items')
+      .where('status', '==', 'PROCESSING')
+      .where('type', '==', 'image')
+      .limit(200)
+      .get();
+    await Promise.all(processingImages.docs.filter((doc) => isStalledContentPlanImage(doc.data())).map(async (doc) => {
+      const originalProcessingAt = doc.data().processingAt.toMillis();
+      const recovered = await db.runTransaction(async (tx) => {
+        const fresh = await tx.get(doc.ref);
+        const item = fresh.data();
+        if (!fresh.exists || item?.status !== 'PROCESSING' || item?.supersededBy
+          || item?.processingAt?.toMillis?.() !== originalProcessingAt) return false;
+        tx.update(doc.ref, {
+          status: 'FAILED', errorCode: 'GENERATION_INTERRUPTED', retrySafe: false,
+          errorMessage: 'Image generation was interrupted. Check the connected channels before retrying to avoid a duplicate post.',
+          failedAt: FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+      if (recovered) await notifyAdmins(`Content plan image item ${doc.id} was interrupted and marked FAILED.`);
+    }));
+
     const results = [];
     const DAILY_IMAGE_CAP = 2;
     const DAILY_VIDEO_CAP = 1;
@@ -1235,7 +1276,7 @@ export default async function handler(req, res) {
           continue;
         }
 
-        const caption = telegramTextFor(item.topic || '', TELEGRAM_CAPTION_LIMIT);
+        const caption = telegramTextFor(await attributeSharedTelegramPost(db, item.userId, chatId, item.topic), TELEGRAM_CAPTION_LIMIT);
         const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

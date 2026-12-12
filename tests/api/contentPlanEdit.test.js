@@ -34,6 +34,9 @@ vi.mock('../../api/_rateLimit.js', () => ({
   checkRateLimit: async () => ({ allowed: true }),
   getClientIp: () => '127.0.0.1',
 }));
+vi.mock('../../api/_billing.js', async (importOriginal) => ({
+  ...(await importOriginal()), recordBillingUsage: vi.fn().mockResolvedValue({ allowed: true }),
+}));
 
 const { default: handler } = await import('../../api/ai.js');
 

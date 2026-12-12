@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveTelegramDestination, sharedBotCanPublishToChannel } from '../../api/_telegramDestination.js';
+import { attributeSharedTelegramPost, resolveTelegramDestination, sharedBotCanPublishToChannel } from '../../api/_telegramDestination.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -24,6 +24,20 @@ const fakeDb = ({ account = {}, link = null, binding = null, owner = {} } = {}) 
 });
 
 describe('shared Telegram publishing destination', () => {
+  it('adds attribution to every shared-channel post even without an approval flag', async () => {
+    process.env.TELEGRAM_SHARED_CHANNEL_ID = '-1004495121549';
+    const db = fakeDb({ account: { businessName: 'Customer Business' } });
+    expect(await attributeSharedTelegramPost(db, 'customer', '-1004495121549', 'New offer')).toBe(
+      'Customer Business\nChat: https://t.me/dgacademy_official_bot?start=b_customer\n\nNew offer');
+    expect(await attributeSharedTelegramPost(db, 'customer', '@aimarketingengine', 'New offer')).toContain('Customer Business\nChat:');
+    expect(await attributeSharedTelegramPost(db, 'customer', '@my-own-channel', 'New offer')).toBe('New offer');
+  });
+
+  it('blocks a saved personal bot from posting to the shared channel without a business name', async () => {
+    const db = fakeDb({ account: { telegramBotToken: 'own-token', telegramChannelUrl: '@aimarketingengine' } });
+    await expect(attributeSharedTelegramPost(db, 'customer', '@aimarketingengine', 'New offer'))
+      .rejects.toThrow('Save a business name');
+  });
   it('publishes a Google-linked business to the configured shared channel without its own channel', async () => {
     process.env.TELEGRAM_SHARED_CHANNEL_ID = '-1004495121549';
     process.env.TELEGRAM_SHARED_BOT_OWNER_UID = 'bot-owner';

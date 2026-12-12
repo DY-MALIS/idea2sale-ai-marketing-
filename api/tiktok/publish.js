@@ -3,6 +3,7 @@ import { Receiver } from '@upstash/qstash';
 import admin, { initFirebaseAdmin } from '../_firebaseAdmin.js';
 import { logAudit } from '../_audit.js';
 import { getAutomationAccessToken, recordTikTokPostSync, scheduleTikTokQStashDelivery, markAutomationTokenRevoked } from '../_tiktok.js';
+import { claimManualPublish, completeManualPublish } from '../_manualPublishClaim.js';
 import { claimPendingPost, findRecentDuplicateTikTokPost, findRecentDuplicateYouTubePost, isSourcePlanActive } from '../_telegramClaim.js';
 import { approvalNeeded } from '../_telegramApproval.js';
 import { isAuthorizedScheduledRequest } from '../_cronAuth.js';
@@ -208,7 +209,7 @@ async function videoFromUrl(videoUrl) {
 // (Firebase Storage/ImageKit) since scheduled videos are uploaded ahead of time.
 // Both paths end up FILE_UPLOAD -- see videoFromUrl's comment for why the
 // https:// case can't use PULL_FROM_URL.
-export async function publishVideoToTikTok(token, { videoUrl, title: rawTitle, mode, directPostOptions }) {
+export async function publishVideoToTikTok(token, { videoUrl, title: rawTitle, mode, directPostOptions, beforePublish }) {
   const title = String(rawTitle || 'AI Generated Content').slice(0, 2200);
   const postMode = String(mode || process.env.TIKTOK_POST_MODE || 'inbox').toLowerCase();
   if (!['direct', 'inbox'].includes(postMode)) {
@@ -249,6 +250,7 @@ export async function publishVideoToTikTok(token, { videoUrl, title: rawTitle, m
       }
     : { source_info: fileSourceInfo };
 
+  if (beforePublish) await beforePublish();
   const initData = await tiktokJson(endpoint, token, body);
   const publishId = initData?.data?.publish_id;
   const uploadUrl = initData?.data?.upload_url;
@@ -343,6 +345,7 @@ async function handlePublishRequest(req, res) {
   const actorUid = await resolveActorUid(req);
   if (!actorUid) return res.status(401).json({ error: { message: 'Sign in to publish to TikTok.', code: 'not_authenticated' } });
 
+  let publishClaim;
   try {
     const token = await getAutomationAccessToken(initFirebaseAdmin(), actorUid);
     if (!token) return res.status(401).json({ error: { message: 'Connect your TikTok account.', code: 'not_authenticated' } });
@@ -352,7 +355,11 @@ async function handlePublishRequest(req, res) {
       title: req.body?.title,
       mode: req.body?.mode,
       directPostOptions: req.body?.directPostOptions,
+      beforePublish: async () => {
+        publishClaim = await claimManualPublish(initFirebaseAdmin(), actorUid, 'TIKTOK_VIDEO', videoUrl);
+      },
     });
+    await completeManualPublish(publishClaim, { publishId });
 
     try {
       const db = initFirebaseAdmin();

@@ -13,6 +13,7 @@ vi.mock('../../../api/_firebaseAdmin.js', () => ({
 vi.mock('../../../api/_tiktok.js', () => ({ getAutomationAccessToken, recordTikTokPostSync }));
 vi.mock('../../../api/_audit.js', () => ({ logAudit: vi.fn() }));
 vi.mock('../../../api/_imagekitUpload.js', () => ({ uploadMediaDataUrl: vi.fn() }));
+vi.mock('../../../api/_manualPublishClaim.js', () => ({ claimManualPublish: vi.fn().mockResolvedValue({}), completeManualPublish: vi.fn() }));
 
 const handler = (await import('../../../api/tiktok/publish-photo.js')).default;
 const response = () => ({
@@ -59,4 +60,35 @@ it('does not publish when the signed-in owner has no saved connection', async ()
   await handler({ method: 'POST', headers: { authorization: 'Bearer firebase-token' }, body: {} }, res);
   expect(res.statusCode).toBe(401);
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('requires creator-selected disclosure and consent before direct photo posting', async () => {
+  vi.stubEnv('TIKTOK_POST_MODE', 'direct');
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({ data: { privacy_level_options: ['SELF_ONLY'], comment_disabled: false }, error: { code: 'ok' } }),
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const res = response();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer firebase-token' },
+    body: { imageUrl: 'https://cdn.example.com/photo.png', title: 'Poster' } }, res);
+  expect(res.statusCode).toBe(400);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('uses the user-selected commercial label for a direct photo post', async () => {
+  vi.stubEnv('TIKTOK_POST_MODE', 'direct');
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { privacy_level_options: ['SELF_ONLY'], comment_disabled: false }, error: { code: 'ok' } }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { publish_id: 'photo-2' }, error: { code: 'ok' } }) });
+  vi.stubGlobal('fetch', fetchMock);
+  const res = response();
+  await handler({ method: 'POST', headers: { authorization: 'Bearer firebase-token' },
+    body: { imageUrl: 'https://cdn.example.com/photo.png', title: 'Poster', directPostOptions: {
+      privacyLevel: 'SELF_ONLY', allowComment: true, commercialDisclosure: false,
+      ownBrand: false, brandedContent: false, consent: true,
+    } } }, res);
+  expect(res.statusCode).toBe(200);
+  const payload = JSON.parse(fetchMock.mock.calls[1][1].body);
+  expect(payload.post_info).toMatchObject({ privacy_level: 'SELF_ONLY', brand_organic_toggle: false, brand_content_toggle: false });
+  expect(payload.is_aigc).toBe(true);
 });

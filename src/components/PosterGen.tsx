@@ -682,6 +682,15 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [isPostingTikTok, setIsPostingTikTok] = useState(false);
   const [tiktokUser, setTiktokUser] = useState<any>(null);
+  const [tiktokPhotoMode, setTiktokPhotoMode] = useState<'loading' | 'inbox' | 'direct'>('loading');
+  const [tiktokCreator, setTiktokCreator] = useState<{ creator_nickname?: string; creator_username?: string; privacy_level_options: string[]; comment_disabled?: boolean } | null>(null);
+  const [tiktokCreatorError, setTiktokCreatorError] = useState('');
+  const [tiktokPrivacy, setTiktokPrivacy] = useState('');
+  const [tiktokAllowComment, setTiktokAllowComment] = useState(false);
+  const [tiktokCommercial, setTiktokCommercial] = useState(false);
+  const [tiktokOwnBrand, setTiktokOwnBrand] = useState(false);
+  const [tiktokBrandedContent, setTiktokBrandedContent] = useState(false);
+  const [tiktokConsent, setTiktokConsent] = useState(false);
   const [generatedImage, setGeneratedImage] = useState<string | null>(null);
   const [generatedTool, setGeneratedTool] = useState<ToolType>('poster');
   const [editableBaseImage, setEditableBaseImage] = useState<string | null>(null);
@@ -856,6 +865,34 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     return () => { cancelled = true; window.removeEventListener('message', handleMessage); };
   }, [user?.uid]);
 
+  React.useEffect(() => {
+    if (!tiktokUser || !user) return;
+    let cancelled = false;
+    setTiktokPhotoMode('loading');
+    setTiktokCreator(null);
+    setTiktokCreatorError('');
+    void (async () => {
+      try {
+        const modeResponse = await fetch('/api/tiktok/publish-photo');
+        if (!modeResponse.ok) throw new Error('Could not load TikTok photo publishing settings.');
+        const mode = (await modeResponse.json()).mode === 'direct' ? 'direct' : 'inbox';
+        if (cancelled) return;
+        setTiktokPhotoMode(mode);
+        if (mode === 'direct') {
+          const response = await fetch('/api/tiktok/publish?action=creatorInfo', {
+            headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+          });
+          const data = await response.json();
+          if (!response.ok || !data.creator) throw new Error(data.error?.message || 'Could not load TikTok creator settings.');
+          if (!cancelled) setTiktokCreator(data.creator);
+        }
+      } catch (error: any) {
+        if (!cancelled) setTiktokCreatorError(error?.message || 'Could not load TikTok photo settings.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [tiktokUser?.open_id, user?.uid]);
+
   const handleTikTokAuth = async () => {
     if (isAuthenticating) {
       setIsAuthenticating(false);
@@ -892,7 +929,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
   };
 
   const handlePostToTikTokPhoto = async () => {
-    if (!generatedImage) return;
+    if (!generatedImage || isPostingTikTok || tiktokPhotoMode === 'loading') return;
     setIsPostingTikTok(true);
     try {
       const title = `${posterDetails.headline} — ${posterDetails.cta}`.slice(0, 90);
@@ -903,7 +940,11 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
           'Content-Type': 'application/json',
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body: JSON.stringify({ imageDataUrl: generatedImage, title }),
+        body: JSON.stringify({ imageDataUrl: generatedImage, title, directPostOptions: {
+          privacyLevel: tiktokPrivacy, allowComment: tiktokAllowComment,
+          commercialDisclosure: tiktokCommercial, ownBrand: tiktokOwnBrand,
+          brandedContent: tiktokBrandedContent, consent: tiktokConsent,
+        } }),
       });
       const data = await res.json();
       if (res.ok) {
@@ -1659,12 +1700,37 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
 
               {loading && generatedImage && <p className="mt-3 text-sm text-brand-600" role="status">{language === 'km' ? 'កំពុងបង្កើតកំណែថ្មី… រូបមុននៅតែបង្ហាញ។' : 'Creating a new version… The previous image stays visible.'}</p>}
 
+
+              {generatedImage && tiktokUser && tiktokPhotoMode === 'direct' && (
+                <div className="mt-6 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
+                  <p className="font-semibold">Direct Post to TikTok {tiktokCreator?.creator_nickname || tiktokCreator?.creator_username || ''}</p>
+                  {tiktokCreatorError && <p role="alert" className="text-red-700">{tiktokCreatorError}</p>}
+                  {tiktokCreator && <>
+                    <label className="block font-semibold" htmlFor="photo-tiktok-privacy">Who can view this photo?</label>
+                    <select id="photo-tiktok-privacy" value={tiktokPrivacy} onChange={(event) => setTiktokPrivacy(event.target.value)} className="w-full rounded-lg border bg-white p-2">
+                      <option value="">Select visibility</option>
+                      {tiktokCreator.privacy_level_options.map((option) => (
+                        <option key={option} value={option} disabled={option === 'SELF_ONLY' && tiktokBrandedContent}>
+                          {option === 'PUBLIC_TO_EVERYONE' ? 'Everyone' : option === 'MUTUAL_FOLLOW_FRIENDS' ? 'Friends' : option === 'FOLLOWER_OF_CREATOR' ? 'Followers' : 'Only me'}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={tiktokAllowComment} disabled={tiktokCreator.comment_disabled === true} onChange={(event) => setTiktokAllowComment(event.target.checked)} />Allow comments</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={tiktokCommercial} onChange={(event) => { setTiktokCommercial(event.target.checked); setTiktokOwnBrand(false); setTiktokBrandedContent(false); }} />This photo promotes a brand, product or service</label>
+                    {tiktokCommercial && <div className="space-y-2 pl-5">
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={tiktokOwnBrand} onChange={(event) => setTiktokOwnBrand(event.target.checked)} />Your brand (Promotional content)</label>
+                      <label className="flex items-center gap-2"><input type="checkbox" checked={tiktokBrandedContent} disabled={tiktokPrivacy === 'SELF_ONLY'} onChange={(event) => setTiktokBrandedContent(event.target.checked)} />Branded content (Paid partnership)</label>
+                    </div>}
+                    <label className="flex items-start gap-2 border-t pt-3"><input type="checkbox" checked={tiktokConsent} onChange={(event) => setTiktokConsent(event.target.checked)} />By posting, you agree to TikTok&apos;s {tiktokBrandedContent ? 'Branded Content Policy and ' : ''}Music Usage Confirmation.</label>
+                  </>}
+                </div>
+              )}
               {generatedImage && (
                 <div className="mt-6 flex gap-4">
                   {tiktokUser ? (
                     <button
                       onClick={handlePostToTikTokPhoto}
-                      disabled={isPostingTikTok}
+                      disabled={isPostingTikTok || tiktokPhotoMode === 'loading' || (tiktokPhotoMode === 'direct' && (!tiktokCreator || !tiktokPrivacy || !tiktokConsent || (tiktokCommercial && !tiktokOwnBrand && !tiktokBrandedContent) || (tiktokBrandedContent && tiktokPrivacy === 'SELF_ONLY')))}
                       className="flex-1 bg-black text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-3 shadow-xl hover:bg-slate-900 transition-all disabled:opacity-50"
                     >
                       {isPostingTikTok ? <Loader2 size={20} className="animate-spin" /> : (

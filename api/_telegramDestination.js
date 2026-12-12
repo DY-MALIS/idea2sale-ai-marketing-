@@ -2,6 +2,22 @@ import { channelUsernameFromProfile, telegramDestinationFromProfile } from '../s
 
 const SHARED_CHANNEL_USERNAME = '@aimarketingengine';
 
+export const isSharedTelegramChannel = (chatId) => {
+  const destination = String(chatId || '').trim().toLowerCase();
+  const sharedId = String(process.env.TELEGRAM_SHARED_CHANNEL_ID || '').trim().toLowerCase();
+  return Boolean(destination && ((sharedId && destination === sharedId) || destination === SHARED_CHANNEL_USERNAME));
+};
+
+export async function attributeSharedTelegramPost(db, userId, chatId, content = '') {
+  const text = String(content || '').trim();
+  if (!isSharedTelegramChannel(chatId)) return text;
+  if (!db || !userId) throw new Error('Save a business name before publishing to the shared Telegram channel.');
+  const profile = (await db.collection('business_profiles').doc(userId).get()).data() || {};
+  const businessName = String(profile.businessName || '').trim();
+  if (!businessName) throw new Error('Save a business name before publishing to the shared Telegram channel.');
+  return `${businessName}\nChat: https://t.me/dgacademy_official_bot?start=b_${userId}${text ? `\n\n${text}` : ''}`;
+}
+
 export const sharedBotCanPublishToChannel = (administrators, telegramUserId) => {
   if (!Array.isArray(administrators)) return false;
   const member = administrators.find((admin) => String(admin.user?.id) === String(telegramUserId));
