@@ -256,6 +256,47 @@ it('starts a due Content Plan video before an unrelated image fails', async () =
   expect(image).toMatchObject({ status: 'FAILED', errorMessage: 'Unrelated image failed' });
 });
 
+it('keeps looking for another account when the first due video is quota deferred', async () => {
+  process.env.CRON_SECRET = 'cron-test';
+  process.env.QSTASH_TOKEN = 'qstash-test';
+  process.env.APP_URL = 'https://aime.example.test';
+  const blocked = { status: 'PENDING', type: 'video', userId: 'quota-full', prompt: 'First video' };
+  const eligible = { status: 'PENDING', type: 'video', userId: 'other-owner', prompt: 'Second video' };
+  const makeDoc = (id, item) => {
+    const ref = { id, get: async () => ({ exists: true, data: () => item }), update: async (patch) => Object.assign(item, patch) };
+    return { id, ref, data: () => item };
+  };
+  const due = [makeDoc('blocked', blocked), makeDoc('eligible', eligible)];
+  planMocks.db = {
+    collection: (name) => ({
+      doc: () => ({ get: async () => ({ data: () => ({ businessName: 'Academy' }) }) }),
+      where(field, _op, value) {
+        const filters = [[field, value]];
+        const query = {
+          where(key, _nextOp, nextValue) { filters.push([key, nextValue]); return query; },
+          orderBy() { return query; }, limit() { return query; },
+          async get() { return { docs: name === 'content_plan_items' && filters.some(([key, val]) => key === 'status' && val === 'PENDING')
+            && filters.some(([key, val]) => key === 'type' && val === 'video') ? due : [] }; },
+        };
+        return query;
+      },
+    }),
+    runTransaction: async (fn) => fn({ get: (ref) => ref.get(), update: (ref, patch) => { void ref.update(patch); } }),
+  };
+  planMocks.claimPlan.mockImplementationOnce(async () => ({ deferred: true, item: blocked }));
+  planMocks.preparePlanVideoSpeech.mockResolvedValue({ mode: 'silent', script: '', prompt: 'Presenter' });
+  planMocks.startKhmerVideoJob.mockResolvedValue({ job: { jobId: 'second-owner-job' } });
+  planMocks.publishJSON.mockResolvedValue({ messageId: 'poll-message' });
+  const res = createMockRes();
+
+  await scheduledHandler({ method: 'POST', headers: { authorization: 'Bearer cron-test' }, query: {} }, res);
+
+  expect(res.statusCode).toBe(200);
+  expect(res.body.results).toContainEqual(expect.objectContaining({ id: 'blocked', skipped: 'quota_deferred' }));
+  expect(eligible).toMatchObject({ status: 'PROCESSING', videoJobId: 'second-owner-job' });
+  expect(planMocks.startKhmerVideoJob).toHaveBeenCalledTimes(1);
+});
+
 it('starts an approved plan video once, saves its job ID, and schedules the poller', async () => {
   process.env.CRON_SECRET = 'cron-test';
   process.env.QSTASH_TOKEN = 'qstash-test';

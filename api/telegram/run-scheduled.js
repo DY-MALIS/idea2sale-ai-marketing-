@@ -982,7 +982,7 @@ export default async function handler(req, res) {
         ? new Date(new Date(item.scheduledAt).getTime() - contentPlanLeadMs(item.type)).toISOString() : '');
       return !due || due <= new Date().toISOString();
     };
-    const duePlanItemsFor = async (type, dailyCap) => {
+    const duePlanItemsFor = async (type) => {
       if (requestedPlanStartId) {
         const doc = await db.collection('content_plan_items').doc(requestedPlanStartId).get();
         return doc.exists && doc.data()?.type === type && doc.data()?.status === 'PENDING' && isPlanDue(doc) ? [doc] : [];
@@ -995,15 +995,16 @@ export default async function handler(req, res) {
         .orderBy('scheduledDate', 'asc')
         .limit(pageSize);
       const candidates = [];
-      // Keep paging past an account whose own quota is filled; otherwise its
-      // first 20 overdue rows can hide every other account's due work.
+      // A claim can be deferred by an owner's quota. Return a bounded pool,
+      // then let the caller keep looking until this invocation has actually
+      // started its per-type allowance for eligible accounts.
       for (let page = 0; page < 20; page += 1) {
         const snapshot = await query.get();
         candidates.push(...snapshot.docs.filter(isPlanDue));
-        if (candidates.length >= dailyCap || snapshot.docs.length < pageSize) return candidates.slice(0, dailyCap);
+        if (snapshot.docs.length < pageSize) return candidates;
         query = query.startAfter(snapshot.docs.at(-1));
       }
-      return candidates.slice(0, dailyCap);
+      return candidates;
     };
     // Start due video before unrelated post or image delivery. Those jobs can
     // fail or consume this invocation's time without affecting video starts.
@@ -1182,9 +1183,13 @@ export default async function handler(req, res) {
     //
     // Count each account's prior work in the same Bangkok calendar day as its
     // plan. A global cap let unrelated accounts exhaust this owner's quota.
-    const duePlanItems = await duePlanItemsFor('image', DAILY_IMAGE_CAP);
+    const duePlanItems = await duePlanItemsFor('image');
+    const deferredImageOwners = new Set();
+    let startedImages = 0;
 
     for (const planDoc of duePlanItems) {
+      if (startedImages >= DAILY_IMAGE_CAP) break;
+      if (deferredImageOwners.has(planDoc.data()?.userId)) continue;
       // Same atomic compare-and-swap claimPendingPost already uses for
       // scheduled_posts -- without it, two overlapping cron runs (a slow
       // prior invocation plus a fresh scheduled trigger, or a manual
@@ -1192,6 +1197,7 @@ export default async function handler(req, res) {
       // send the same image.
       const claim = await claimScheduledPlanItem(db, planDoc.ref);
       if (!claim.post) {
+        if (claim.deferred) deferredImageOwners.add(planDoc.data()?.userId);
         results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: claim.deferred ? 'quota_deferred' : claim.skipped });
         continue;
       }
@@ -1200,11 +1206,13 @@ export default async function handler(req, res) {
         {
           const billing = await recordBillingUsage(db, item.userId, 'image', planDoc.id, new Date(), 1, 'content-plan-image');
           if (!billing.allowed) {
+            deferredImageOwners.add(item.userId);
             await planDoc.ref.update({ status: 'PENDING', billingBlockedAt: FieldValue.serverTimestamp(), billingMessage: 'Monthly image allowance reached. Open Plans to review your subscription.' });
             results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: 'billing_limit' });
             continue;
           }
         }
+        startedImages += 1;
         const image = await generateOpenRouterImage({
           prompt: `${item.prompt}\n\nFor this content-plan image, make a credible real-camera photograph of the actual topic. Show a real Cambodian setting and purposeful subject or activity when relevant. Every visible person has natural uncovered hair appropriate to the actual scene. Keep upper-left and lower-left areas visually calm for exact typography while the main subject remains clear. Avoid generic posed models and invented symbols. Do not put any words, captions, signs, logos, buttons or poster layout in the photograph; the app will add exact typography separately.`,
           aspectRatio: item.aspectRatio || '1:1',
@@ -1320,15 +1328,20 @@ export default async function handler(req, res) {
     // PROCESSING and REVIEW count too, not just DONE -- a video started earlier
     // today already consumed today's quota while it is being generated or waits
     // for the required human quality check.
-    const dueVideoPlanItems = await duePlanItemsFor('video', DAILY_VIDEO_CAP);
+    const dueVideoPlanItems = await duePlanItemsFor('video');
+    const deferredVideoOwners = new Set();
+    let startedVideos = 0;
 
     for (const planDoc of dueVideoPlanItems) {
+      if (startedVideos >= DAILY_VIDEO_CAP) break;
+      if (deferredVideoOwners.has(planDoc.data()?.userId)) continue;
       // Same atomic claim as the image loop above -- without it, two
       // overlapping cron runs could both start a paid video generation job
       // for the same item (the second one's videoJobId would silently
       // clobber the first's, orphaning that job and its cost).
       const claim = await claimScheduledPlanItem(db, planDoc.ref);
       if (!claim.post) {
+        if (claim.deferred) deferredVideoOwners.add(planDoc.data()?.userId);
         results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: claim.deferred ? 'quota_deferred' : claim.skipped });
         continue;
       }
@@ -1338,11 +1351,13 @@ export default async function handler(req, res) {
           const billing = await recordBillingUsage(db, item.userId, 'video', planDoc.id,
             new Date(), videoCreditCost({ khmerSpeech: true }), 'content-plan-video');
           if (!billing.allowed) {
+            deferredVideoOwners.add(item.userId);
             await planDoc.ref.update({ status: 'PENDING', billingBlockedAt: FieldValue.serverTimestamp(), billingMessage: 'Monthly video credits are used up. Open Plans to review your subscription.' });
             results.push({ id: planDoc.id, ok: true, contentPlan: true, skipped: 'billing_limit' });
             continue;
           }
         }
+        startedVideos += 1;
         const profileSnap = await db.collection('business_profiles').doc(item.userId).get().catch(() => null);
         item.businessName = String(item.businessName || profileSnap?.data()?.businessName || '').trim();
         const speech = await preparePlanVideoSpeech(item);
