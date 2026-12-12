@@ -110,6 +110,22 @@ describe('generateOpenRouterImage fallback', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.imageUrl).toBe('data:image/png;base64,AAAA');
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.prompt).toContain('a cat');
+    expect(request.prompt).toContain('FINAL IMAGE QUALITY STANDARD');
+    expect(request.prompt).toContain('intentional framing');
+    expect(request.prompt).toContain('Never draw a poster frame');
+  });
+
+  it('keeps an explicitly requested illustration style and aspect ratio', async () => {
+    process.env.OPEN_ROUTER_API_KEY = 'test-key';
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: [{ b64_json: 'AAAA' }] }));
+    global.fetch = fetchMock;
+    await generateOpenRouterImage({ prompt: 'A flat vector illustration of a Cambodian classroom', aspectRatio: '9:16' });
+    const request = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(request.prompt).toContain('A flat vector illustration of a Cambodian classroom');
+    expect(request.prompt).toContain('A requested illustration stays illustrated');
+    expect(request.aspect_ratio).toBe('9:16');
   });
 
   it('sends an uploaded photo as an image editing reference', async () => {

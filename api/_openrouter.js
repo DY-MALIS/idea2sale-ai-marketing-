@@ -5,6 +5,7 @@ import {
   STANDARD_VIDEO_MODEL,
   VIDEO_RESOLUTION,
 } from '../shared/videoCost.js';
+import { imageQualityStandard } from '../shared/imageQualityStandard.js';
 
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 // Empirically measured against the live API with the actual
@@ -403,12 +404,13 @@ const FALLBACK_IMAGE_MODEL = 'bytedance-seed/seedream-4.5';
 
 export async function generateOpenRouterImage({ prompt, aspectRatio = '1:1', model, timeoutMs, referenceImages = [] }) {
   const primaryModel = resolveOpenRouterImageModel(model);
+  const finalPrompt = imageQualityStandard(prompt);
   const references = Array.isArray(referenceImages)
     ? referenceImages.filter((url) => /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(String(url)) && url.length <= 3_000_000).slice(0, 4)
     : [];
   const buildBody = (modelId) => ({
     model: modelId,
-    prompt,
+    prompt: finalPrompt,
     aspect_ratio: aspectRatio,
     output_format: 'png',
     n: 1,
