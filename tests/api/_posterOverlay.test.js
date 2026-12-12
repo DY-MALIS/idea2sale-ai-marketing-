@@ -44,7 +44,13 @@ describe('applyPosterTextOverlay', () => {
     const result = await applyPosterTextOverlay(base, 'A short headline about the product', '');
     const raw = await decode(result);
     expect(pixelAt(raw, 5, 5)[0]).toBeLessThan(50);
-    expect(pixelAt(raw, 200, 100)[0]).toBeGreaterThan(180);
+    let brightHeadlinePixels = 0;
+    for (let y = 10; y < 110; y += 2) {
+      for (let x = 20; x < 300; x += 2) {
+        if (pixelAt(raw, x, y)[0] > 180) brightHeadlinePixels += 1;
+      }
+    }
+    expect(brightHeadlinePixels).toBeGreaterThan(50);
     expect(pixelAt(raw, 200, 380)[0]).toBeLessThan(120);
   });
 

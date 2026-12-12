@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url';
 // exact Khmer text in Vercel's fontless runtime.
 const LATIN_FONT = fileURLToPath(new URL('../assets/fonts/Inter-Bold.ttf', import.meta.url));
 const KHMER_FONT = fileURLToPath(new URL('../assets/fonts/KantumruyPro.ttf', import.meta.url));
-const ACCENT = '#f97316';
+// Matches PosterGen.tsx's 'campaign' layout (its default), so Content Plan's
+// server-rendered posters look the same as what manual generation now produces
+// instead of the older fixed design this file used to draw on its own.
+const ACCENT = '#ff792c';
+const CTA_FILL = '#ff7628';
+const SHADE = '5, 26, 45';
 
 const escapePango = (value) => String(value)
   .replace(/&/g, '&amp;')
@@ -46,37 +51,37 @@ export async function applyPosterTextOverlay(imageDataUrl, headline = '', cta = 
     const { width, height } = await sharp(source).metadata();
     if (!width || !height) return imageDataUrl;
 
-    const margin = Math.round(width * 0.06);
-    const contentWidth = width - margin * 2;
+    const margin = Math.round(width * 0.055);
     const photo = await sharp(source)
-      .resize(width, height, { fit: 'cover', position: 'attention' })
+      .resize(width, height, { fit: 'cover', position: 'centre' })
       .png().toBuffer();
 
-    const ctaSize = Math.max(20, Math.round(width * 0.045));
+    const ctaSize = Math.max(16, Math.round(width * 0.033));
+    const ctaPaddingX = Math.round(width * 0.035);
+    const ctaPaddingY = Math.round(width * 0.02);
     const ctaRender = ctaText
-      ? await fitText(ctaText, ctaSize, Math.max(18, Math.round(ctaSize * 0.78)), height * 0.09, contentWidth * 0.82)
+      ? await fitText(ctaText, ctaSize, Math.max(14, Math.round(ctaSize * 0.78)), height * 0.09, width * 0.72 - ctaPaddingX * 2)
       : null;
-    const ctaPaddingX = Math.round(width * 0.04);
-    const ctaPaddingY = Math.round(width * 0.018);
-    const pillWidth = ctaRender ? Math.min(contentWidth, ctaRender.info.width + ctaPaddingX * 2) : 0;
+    const pillWidth = ctaRender ? Math.min(width * 0.72, ctaRender.info.width + ctaPaddingX * 2) : 0;
     const pillHeight = ctaRender ? ctaRender.info.height + ctaPaddingY * 2 : 0;
     const pillY = height - margin - pillHeight;
-    const headlineY = Math.round(height * 0.12);
-    const headlineWidth = Math.round(contentWidth * 0.78);
-    const maxHeadlineHeight = Math.round(height * 0.29);
+    const headlineY = Math.round(height * 0.065);
+    const headlineWidth = Math.round(width * 0.74);
+    const maxHeadlineHeight = Math.round(height * 0.22);
     const headlineRender = headlineText
-      ? await fitText(headlineText, Math.round(width * 0.07), Math.max(22, Math.round(width * 0.038)), maxHeadlineHeight, headlineWidth)
+      ? await fitText(headlineText, Math.round(width * 0.071), Math.round(width * 0.029), maxHeadlineHeight, headlineWidth)
       : null;
+    const barY = headlineY - Math.round(width * 0.022);
 
     const decoration = Buffer.from(`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#07111f" stop-opacity="0.9"/><stop offset="1" stop-color="#07111f" stop-opacity="0"/></linearGradient>
-        <linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#07111f" stop-opacity="0"/><stop offset="1" stop-color="#07111f" stop-opacity="0.9"/></linearGradient>
+        <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="rgb(${SHADE})" stop-opacity="0.94"/><stop offset="1" stop-color="rgb(${SHADE})" stop-opacity="0"/></linearGradient>
+        <linearGradient id="bottom" x1="0" y1="0" x2="0" y2="1"><stop stop-color="rgb(${SHADE})" stop-opacity="0"/><stop offset="1" stop-color="rgb(${SHADE})" stop-opacity="0.8"/></linearGradient>
       </defs>
-      <rect width="${width}" height="${Math.round(height * 0.55)}" fill="url(#top)" />
-      <rect y="${Math.round(height * 0.57)}" width="${width}" height="${Math.round(height * 0.43)}" fill="url(#bottom)" />
-      <rect x="${margin}" y="${Math.round(height * 0.085)}" width="${Math.round(width * 0.11)}" height="${Math.max(4, Math.round(width * 0.007))}" rx="2" fill="${ACCENT}" />
-      ${ctaRender ? `<rect x="${margin}" y="${pillY}" width="${pillWidth}" height="${pillHeight}" rx="${Math.round(pillHeight * 0.28)}" fill="${ACCENT}" />` : ''}
+      <rect width="${width}" height="${Math.round(height * 0.52)}" fill="url(#top)" />
+      <rect y="${Math.round(height * 0.72)}" width="${width}" height="${Math.round(height * 0.28)}" fill="url(#bottom)" />
+      <rect x="${margin}" y="${barY}" width="${Math.round(width * 0.10)}" height="${Math.max(4, Math.round(width * 0.007))}" rx="2" fill="${ACCENT}" />
+      ${ctaRender ? `<rect x="${margin}" y="${pillY}" width="${pillWidth}" height="${pillHeight}" rx="${Math.round(pillHeight / 2)}" fill="${CTA_FILL}" />` : ''}
     </svg>`);
     const layers = [{ input: photo, top: 0, left: 0 }, { input: decoration, top: 0, left: 0 }];
     if (headlineRender) layers.push({ input: headlineRender.data, top: headlineY, left: margin });
