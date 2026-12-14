@@ -69,6 +69,28 @@ describe('replace content plan', () => {
     });
   });
 
+  it('uses Cambodia time for an uploaded hour even when the browser supplies a UTC ISO', async () => {
+    const creates = [];
+    const collection = { doc: () => ({ id: 'new-1' }), where: () => ({ kind: 'owner-query' }) };
+    mocks.db = {
+      collection: (name) => name === 'scheduled_posts' ? { where: () => ({ kind: 'posts-query' }) } : collection,
+      runTransaction: async (callback) => callback({
+        get: async () => ({ docs: [] }), delete: vi.fn(), update: vi.fn(),
+        create: (_ref, fields) => creates.push(fields),
+      }),
+    };
+    const res = response();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer token' }, body: {
+      items: [{ scheduledDate: '2026-12-14', scheduledTime: '14:00',
+        scheduledAt: '2026-12-14T14:00:00.000Z', type: 'image', topic: 'AI work', prompt: 'A Cambodian office' }],
+    } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(creates[0]).toMatchObject({
+      scheduledTime: '14:00', scheduledAt: '2026-12-14T07:00:00.000Z',
+      approvalDueAt: '2026-12-14T07:00:00.000Z',
+    });
+  });
+
   it('atomically removes all old plan items before the new plan becomes visible', async () => {
     const deleted = [];
     const updated = [];

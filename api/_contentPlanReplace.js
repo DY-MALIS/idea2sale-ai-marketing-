@@ -8,7 +8,9 @@ const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
 const validTime = (value) => value == null || value === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value));
 const scheduledAtFor = (item) => {
   if (item.scheduledTime) {
-    const timestamp = new Date(item.scheduledAt || '');
+    // The date/time fields are the customer's Cambodia wall clock. A browser
+    // can run in any time zone, so never trust its separately converted ISO.
+    const timestamp = new Date(`${item.scheduledDate}T${item.scheduledTime}:00+07:00`);
     if (Number.isNaN(timestamp.getTime())) return null;
     return timestamp.toISOString();
   }

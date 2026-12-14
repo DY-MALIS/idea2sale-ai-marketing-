@@ -23,6 +23,7 @@ import { attributeSharedTelegramPost, resolveTelegramDestination as resolveAccou
 import { validateTelegramConnection, telegramFailure, TelegramConnectionError } from '../_telegramConnection.js';
 import { telegramRetryPlan } from '../_telegramRetry.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
+import { contentPlanVideoReady } from '../_contentPlanVideoReady.js';
 import { deleteGeneratedAsset, deleteRejectedPlanMedia, generatedAsset } from '../_contentPlanMedia.js';
 import { contentPlanDay } from '../_contentPlanQuota.js';
 import { contentPlanLeadMs, repairMissingContentPlanStarts } from '../_contentPlanTiming.js';
@@ -1080,37 +1081,27 @@ export default async function handler(req, res) {
       .limit(200)
       .get();
     const verifiedReviewDocs = verifiedReviewSnapshot.docs
-      .filter((doc) => doc.data()?.speechVerification?.passed === true && doc.data()?.resultMediaUrl && !doc.data()?.imageFallbackReason)
+      .filter((doc) => doc.data()?.autoPublishDestinations === true && contentPlanVideoReady(doc.data()) && doc.data()?.resultMediaUrl)
       .slice(0, 10);
     for (const reviewDoc of verifiedReviewDocs) {
-      let queued = false;
-      await db.runTransaction(async (tx) => {
+      const claimed = await db.runTransaction(async (tx) => {
         const freshSnap = await tx.get(reviewDoc.ref);
         const item = freshSnap.data();
-        if (item?.status !== 'REVIEW' || item?.type !== 'video' || item?.approvalRequired === true || item?.speechVerification?.passed !== true || !item?.resultMediaUrl || item?.imageFallbackReason) return;
-
-        const outboxRef = db.collection('scheduled_posts').doc(`review-${reviewDoc.id}`);
-        tx.set(outboxRef, {
-          userId: item.userId,
-          content: item.topic || '',
-          platform: 'TELEGRAM',
-          mediaUrl: item.resultMediaUrl,
-          mediaType: 'video',
-          status: 'PENDING',
-          scheduledTime: nowIso,
-          publishMode: 'TELEGRAM_AUTO_POST',
-          createdAt: FieldValue.serverTimestamp(),
-          aiSuggested: false,
-        });
-        tx.update(reviewDoc.ref, {
-          status: 'DONE',
-          completedAt: FieldValue.serverTimestamp(),
-          autoApproved: true,
-          approvedPostId: outboxRef.id,
-        });
-        queued = true;
+        if (item?.status !== 'REVIEW' || item?.approvalRequired === true || !contentPlanVideoReady(item) || !item?.resultMediaUrl) return false;
+        tx.update(reviewDoc.ref, { status: 'PROCESSING', reviewRecoveryAt: FieldValue.serverTimestamp() });
+        return true;
       });
-      if (queued) results.push({ id: reviewDoc.id, ok: true, contentPlan: true, legacyVideoQueued: true });
+      if (!claimed) continue;
+      try {
+        const fanout = await queueContentPlanDestinations(db, reviewDoc.id, reviewDoc.data().resultMediaUrl, req);
+        if (fanout.skipped) throw new Error(`Destination queue skipped: ${fanout.skipped}`);
+        await reviewDoc.ref.update({ status: 'DONE', completedAt: FieldValue.serverTimestamp(), autoApproved: true,
+          publishDestinationsQueued: fanout.queued, publishDestinationsSkipped: fanout.skipped, errorMessage: null });
+        results.push({ id: reviewDoc.id, ok: true, contentPlan: true, legacyVideoQueued: true });
+      } catch (error) {
+        await reviewDoc.ref.update({ status: 'REVIEW', errorMessage: error?.message || 'Could not queue video destinations.' });
+        results.push({ id: reviewDoc.id, ok: false, contentPlan: true, error: error?.message });
+      }
     }
 
     const snapshot = requestedPlanStartId ? { docs: [] } : await db

@@ -81,6 +81,18 @@ describe('Content Plan publishing', () => {
     expect(posts.size).toBe(0);
   });
 
+  it('queues all eligible destinations when original narration has a close Khmer transcript', async () => {
+    const { db, posts } = fakeDb({
+      userId: 'owner', type: 'video', status: 'PROCESSING', autoPublishDestinations: true,
+      voiceOverMode: 'edge-seedance', narrationAudio: { mediaUrl: 'https://example.com/voice.mp3' },
+      speechVerification: { passed: false, method: 'transcript-comparison', similarity: 0.867 },
+      imageFallbackReason: 'Review lip sync', tiktokDirectPostConsent: true, topic: 'Video',
+    });
+    const result = await queueContentPlanDestinations(db, 'close-video', 'https://example.com/video.mp4', {});
+    expect(result.queued).toEqual(['TELEGRAM', 'YOUTUBE', 'FACEBOOK', 'TIKTOK']);
+    expect(posts.size).toBe(4);
+  });
+
   it('queues a verified video once per destination', async () => {
     const { db, posts } = fakeDb({
       userId: 'owner', type: 'video', status: 'PROCESSING', autoPublishDestinations: true,

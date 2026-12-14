@@ -28,6 +28,7 @@ import { transformR2Video } from '../_r2VideoTransforms.js';
 import { wantsSilentVideo } from '../../shared/videoSpeech.js';
 import { replaceVideoNarration } from '../_videoNarrationMux.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
+import { contentPlanVideoReady } from '../_contentPlanVideoReady.js';
 import { assetFromUrl, generatedAsset } from '../_contentPlanMedia.js';
 import { rearmEarlyContentPlanStart } from '../_contentPlanTiming.js';
 
@@ -187,6 +188,7 @@ export const processContentPlanVideo = async (db, itemId, req) => {
       try {
         const speechVerification = await verifyUploadedVideoSpeech(uploaded.mediaUrl, item.voiceOverText);
         await ref.update({ speechVerification });
+        item.speechVerification = speechVerification;
         if (speechVerification?.passed !== true) {
           const error = new Error('Video audio could not be verified. Keep the video for review; do not publish it.');
           error.speechVerification = speechVerification || { passed: false };
@@ -195,10 +197,12 @@ export const processContentPlanVideo = async (db, itemId, req) => {
       } catch (verifyError) {
         const speechVerification = verifyError?.speechVerification || { passed: false };
         await ref.update({ speechVerification });
-        throw verifyError;
+        item.speechVerification = speechVerification;
+        if (!(item.autoPublishDestinations === true && contentPlanVideoReady(item))) throw verifyError;
+        console.warn(`Content Plan video ${itemId}: close Khmer transcript accepted with original narration; ${speechVerification.similarity}`);
       }
     }
-    if (item.imageFallbackReason) {
+    if (item.imageFallbackReason && item.autoPublishDestinations !== true) {
       await ref.update({
         status: 'REVIEW',
         errorMessage: item.imageFallbackReason,

@@ -1227,7 +1227,6 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
             items: selectedItems.map((item) => ({
               scheduledDate: item.date,
               scheduledTime: item.time || '',
-              scheduledAt: item.time ? new Date(`${item.date}T${item.time}:00`).toISOString() : undefined,
               type: item.type,
               topic: item.topic,
               prompt: item.prompt,

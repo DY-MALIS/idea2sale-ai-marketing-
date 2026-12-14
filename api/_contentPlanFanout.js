@@ -2,6 +2,7 @@ import { getFacebookPages, scheduleFacebookQStashDelivery } from './_facebook.js
 import { scheduleYouTubeQStashDelivery } from './_youtube.js';
 import { scheduleTikTokQStashDelivery } from './_tiktok.js';
 import { scheduleQStashDelivery } from './telegram/run-scheduled.js';
+import { contentPlanVideoReady } from './_contentPlanVideoReady.js';
 
 // Queue each destination once. The platform pollers own the actual upload and
 // its final status in Content Timeline. A stale video callback cannot create
@@ -12,8 +13,7 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
   const item = itemSnap.data();
   if (!item || item.supersededBy || item.status !== 'PROCESSING') return { skipped: 'inactive', queued: [] };
   if (item.autoPublishDestinations !== true) return { skipped: 'not_enabled', queued: [] };
-  if (item.type === 'video' && item.speechVerification?.passed !== true) return { skipped: 'speech_not_verified', queued: [] };
-  if (item.type === 'video' && item.imageFallbackReason) return { skipped: 'visual_review_required', queued: [] };
+  if (item.type === 'video' && !contentPlanVideoReady(item)) return { skipped: 'speech_not_verified', queued: [] };
 
   const isVideo = item.type === 'video';
   const targets = isVideo
@@ -63,7 +63,7 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
     const creation = await db.runTransaction(async (tx) => {
       const [freshItem, existing] = await Promise.all([tx.get(itemRef), tx.get(ref)]);
       if (freshItem.data()?.supersededBy || freshItem.data()?.status !== 'PROCESSING') return 'inactive';
-      if (isVideo && freshItem.data()?.speechVerification?.passed !== true) return 'inactive';
+      if (isVideo && !contentPlanVideoReady(freshItem.data())) return 'inactive';
       if (existing.exists) {
         const previous = existing.data();
         const matches = previous?.userId === item.userId && previous?.groupId === `plan-${itemId}`
