@@ -11,7 +11,7 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
   const itemRef = db.collection('content_plan_items').doc(itemId);
   const itemSnap = await itemRef.get();
   const item = itemSnap.data();
-  if (!item || item.supersededBy || item.status !== 'PROCESSING') return { skipped: 'inactive', queued: [] };
+  if (!item || item.supersededBy || item.archivedAt || item.status !== 'PROCESSING') return { skipped: 'inactive', queued: [] };
   if (item.autoPublishDestinations !== true) return { skipped: 'not_enabled', queued: [] };
   if (item.type === 'video' && !contentPlanVideoReady(item)) return { skipped: 'speech_not_verified', queued: [] };
 
@@ -62,10 +62,20 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
     };
     const creation = await db.runTransaction(async (tx) => {
       const [freshItem, existing] = await Promise.all([tx.get(itemRef), tx.get(ref)]);
-      if (freshItem.data()?.supersededBy || freshItem.data()?.status !== 'PROCESSING') return 'inactive';
+      if (freshItem.data()?.supersededBy || freshItem.data()?.archivedAt || freshItem.data()?.status !== 'PROCESSING') return 'inactive';
       if (isVideo && !contentPlanVideoReady(freshItem.data())) return 'inactive';
       if (existing.exists) {
         const previous = existing.data();
+        const sameMedia = previous?.userId === item.userId && previous?.groupId === `plan-${itemId}`
+          && previous?.content === data.content && previous?.platform === platform
+          && String(previous?.videoUrl || previous?.mediaUrl || '') === mediaUrl;
+        if (sameMedia && previous?.status === 'CANCELLED' && previous?.cancelledReason === 'Content Plan was replaced.') {
+          // A previous replace can leave an otherwise active generated item in
+          // REVIEW with its deterministic outbox rows cancelled. Re-arm only
+          // those exact rows while the current item is still active.
+          tx.update(ref, { status: 'PENDING', cancelledReason: null, scheduledTime: data.scheduledTime });
+          return 'rearmed';
+        }
         const matches = previous?.userId === item.userId && previous?.groupId === `plan-${itemId}`
           && previous?.content === data.content && previous?.platform === platform
           && String(previous?.videoUrl || previous?.mediaUrl || '') === mediaUrl
@@ -81,7 +91,7 @@ export async function queueContentPlanDestinations(db, itemId, mediaUrl, req) {
     });
     if (creation === 'inactive') return { skipped: 'inactive', queued };
     if (creation === 'conflict') throw new Error(`Content Plan ${platform} destination conflicts with existing media; review the item before retrying.`);
-    if (creation === 'created') queued.push(platform);
+    if (creation === 'created' || creation === 'rearmed') queued.push(platform);
     // An interrupted fanout may have created some deterministic posts already.
     // Re-arm those jobs as well when a later invocation completes the group.
     deliveryJobs.push({ platform, postId: ref.id });

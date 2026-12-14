@@ -1081,20 +1081,22 @@ export default async function handler(req, res) {
       .limit(200)
       .get();
     const verifiedReviewDocs = verifiedReviewSnapshot.docs
-      .filter((doc) => doc.data()?.autoPublishDestinations === true && contentPlanVideoReady(doc.data()) && doc.data()?.resultMediaUrl)
+      .filter((doc) => doc.data()?.autoPublishDestinations === true && !doc.data()?.archivedAt && !doc.data()?.supersededBy
+        && contentPlanVideoReady(doc.data()) && doc.data()?.resultMediaUrl)
       .slice(0, 10);
     for (const reviewDoc of verifiedReviewDocs) {
       const claimed = await db.runTransaction(async (tx) => {
         const freshSnap = await tx.get(reviewDoc.ref);
         const item = freshSnap.data();
-        if (item?.status !== 'REVIEW' || item?.approvalRequired === true || !contentPlanVideoReady(item) || !item?.resultMediaUrl) return false;
+        if (item?.status !== 'REVIEW' || item?.archivedAt || item?.supersededBy || item?.approvalRequired === true
+          || !contentPlanVideoReady(item) || !item?.resultMediaUrl) return false;
         tx.update(reviewDoc.ref, { status: 'PROCESSING', reviewRecoveryAt: FieldValue.serverTimestamp() });
         return true;
       });
       if (!claimed) continue;
       try {
         const fanout = await queueContentPlanDestinations(db, reviewDoc.id, reviewDoc.data().resultMediaUrl, req);
-        if (fanout.skipped) throw new Error(`Destination queue skipped: ${fanout.skipped}`);
+        if (typeof fanout.skipped === 'string') throw new Error(`Destination queue skipped: ${fanout.skipped}`);
         await reviewDoc.ref.update({ status: 'DONE', completedAt: FieldValue.serverTimestamp(), autoApproved: true,
           publishDestinationsQueued: fanout.queued, publishDestinationsSkipped: fanout.skipped, errorMessage: null });
         results.push({ id: reviewDoc.id, ok: true, contentPlan: true, legacyVideoQueued: true });

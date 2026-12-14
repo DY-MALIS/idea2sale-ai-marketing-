@@ -93,6 +93,17 @@ describe('Content Plan publishing', () => {
     expect(posts.size).toBe(4);
   });
 
+  it('rearms exact cancelled outbox rows for an active generated video', async () => {
+    const mediaUrl = 'https://example.com/video.mp4';
+    const { db, posts } = fakeDb({ userId: 'owner', type: 'video', status: 'PROCESSING', autoPublishDestinations: true,
+      speechVerification: { passed: true }, topic: 'Video' });
+    posts.set('plan-rearm-video-telegram', { userId: 'owner', groupId: 'plan-rearm-video', content: 'Video',
+      platform: 'TELEGRAM', mediaUrl, status: 'CANCELLED', cancelledReason: 'Content Plan was replaced.' });
+    const result = await queueContentPlanDestinations(db, 'rearm-video', mediaUrl, {});
+    expect(result.queued).toContain('TELEGRAM');
+    expect(posts.get('plan-rearm-video-telegram')).toMatchObject({ status: 'PENDING', cancelledReason: null });
+  });
+
   it('queues a verified video once per destination', async () => {
     const { db, posts } = fakeDb({
       userId: 'owner', type: 'video', status: 'PROCESSING', autoPublishDestinations: true,
