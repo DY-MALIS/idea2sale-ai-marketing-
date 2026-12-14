@@ -16,7 +16,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../hooks/useToast';
 import { CreativeAutomationRequest, ScheduleHandoffRequest } from '../types';
-import { getLatestBusinessBranding } from '../lib/businessBranding';
+import { getLatestBusinessBranding, type BusinessBranding } from '../lib/businessBranding';
 import BusinessPublishingContext from './BusinessPublishingContext';
 import { deleteGenerationHistory, GenerationHistoryEntry, saveGenerationHistory, useGenerationHistory } from '../lib/generationHistory';
 import HistoryPanel from './HistoryPanel';
@@ -959,10 +959,12 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     }
   };
 
-  const writePosterCopy = async (prompt: string, imageBase64?: string, productAd = false): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
+  const writePosterCopy = async (prompt: string, imageBase64?: string, productAd = false, branding?: BusinessBranding): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
+    const businessContext = branding || await getLatestBusinessBranding(user, isDemoMode);
     const copyResponse = await fetchImageGenerate({
       action: 'posterCopy', prompt, language,
-      brand: posterDetails.brand,
+      brand: businessContext.businessName || posterDetails.brand,
+      businessContext,
       imageBase64,
       ...(productAd ? { copyMode: 'productAd' } : {}),
     });
@@ -1008,14 +1010,14 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         ? await composePosterPhotos(selectedPhotos, Boolean(posterTextPrompt.trim() || requestedDetails.body.trim()))
         : '';
       if (posterTextPrompt.trim() && (options.refreshCopy || lastWrittenPosterPromptRef.current !== posterTextPrompt.trim())) {
-        const copy = await writePosterCopy(posterTextPrompt.trim(), baseImage ? baseImage.split(',')[1] : undefined);
+        const copy = await writePosterCopy(posterTextPrompt.trim(), baseImage ? baseImage.split(',')[1] : undefined, false, businessContext);
         requestedDetails = { ...requestedDetails, ...copy };
         setPosterDetails(requestedDetails);
         lastWrittenPosterPromptRef.current = posterTextPrompt.trim();
       }
       if (!requestedDetails.headline.trim()) {
         if (!requestedPrompt && !baseImage) throw new Error('Describe the product or upload a product photo first.');
-        const copy = await writePosterCopy(requestedPrompt || 'Write a short headline for the uploaded product photo.', baseImage ? baseImage.split(',')[1] : undefined, true);
+        const copy = await writePosterCopy(requestedPrompt || 'Write a short headline for the uploaded product photo.', baseImage ? baseImage.split(',')[1] : undefined, true, businessContext);
         requestedDetails = { ...requestedDetails, headline: copy.headline, body: requestedDetails.body || copy.body, cta: requestedDetails.cta || copy.cta };
         setPosterDetails(requestedDetails);
       }
@@ -1047,7 +1049,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
           ? 'Create a striking cinematic commercial key visual with a large hero subject, rich color, dramatic depth and premium lighting.'
           : illustratedPoster
             ? 'Follow the selected illustration or 3D cartoon style with one clear focal subject.'
-            : 'Compose a premium real-camera product advertisement with the exact product as the unmistakable hero, large and sharply focused. Use believable ingredient or lifestyle details around it, layered foreground and background depth, beautifully shaped light, realistic surfaces and rich color. Keep packaging, brand colors and label details faithful to any uploaded product photo.';
+            : 'Compose a premium real-camera advertisement with the requested subject as the unmistakable hero, large and sharply focused. For a service, show its real work or customer benefit; for a physical product, show that exact product. Use industry-appropriate surroundings, layered depth, beautifully shaped light, realistic surfaces and rich color. Keep packaging, brand colors and label details faithful to any uploaded product photo.';
       const layoutDirection = appreciationPoster
         ? 'Keep faces and genuine group interaction prominent in the middle of the frame; leave the upper-left area quiet for a short headline that the app draws afterward.'
         : posterLayout === 'editorial'
@@ -1055,7 +1057,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         : posterLayout === 'fresh'
           ? 'Keep the main product or scene large in the center and lower half, with clean light color around it.'
           : posterLayout === 'campaign'
-            ? 'Keep the hero product large in the center and lower two-thirds, with contextual elements creating depth and movement around it; leave a quieter upper-left area for real typography added afterward. Make it read like a polished social product campaign at thumbnail size.'
+            ? 'Keep the main subject large in the center and lower two-thirds, with contextual elements creating depth and movement around it; leave a quieter upper-left area for real typography added afterward. Make it read like a polished social campaign at thumbnail size.'
             : 'Keep the important subject within the central 80% for a smaller rounded photo frame.';
       const fullPrompt = `Create the visual background for a professionally designed ${appreciationPoster ? 'appreciation or thank-you' : 'marketing'} poster${effectiveBrand && !appreciationPoster ? ` for the brand "${effectiveBrand}"` : ''}.${headlineNote}${ctaNote}${styleNote}
       Visual description: ${visualDescription}.
@@ -1068,7 +1070,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       - Do NOT render the brand name, headline, or call-to-action as literal on-image text -- treat them only as creative direction for the mood, subject, and styling of the photo.`;
 
       if (!baseImage) {
-        const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: fullPrompt, aspectRatio: options.aspectRatio || '3:4', look: selectedLook });
+        const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: fullPrompt, aspectRatio: options.aspectRatio || '3:4', look: selectedLook, businessContext });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Image generation failed.');
         baseImage = data.imageUrl;
@@ -1131,7 +1133,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         ? `${styledPrompt}\nThis visual is for ${businessContext.businessName}; do not render the name as generated text because the saved logo is applied afterward.`
         : styledPrompt;
       const selectedLook = lookOverride || (visualPromptFromBuilder ? visualPromptLook : style.look);
-      const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: brandedPrompt, aspectRatio, look: selectedLook, referenceImage: visualReference?.dataUrl });
+      const response = await fetchImageGenerate({ action: 'imageGenerate', prompt: brandedPrompt, aspectRatio, look: selectedLook, referenceImage: visualReference?.dataUrl, businessContext });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Image generation failed.');
       const finalImage = await applyLogoWatermark(data.imageUrl, businessContext.logoDataUrl);

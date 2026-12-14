@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyScanMode,
+  businessVisualInstruction,
   DEFAULT_SCAN_ENTITY_CAP,
   DEFAULT_COMPETITOR_ENTITY_CAP,
   ensureBusinessInInboxMessage,
@@ -32,6 +33,22 @@ describe('visual prompt subject', () => {
     expect(resolveVisualPromptSubject('', profile)).toBe('fresh mango smoothies');
     expect(resolveVisualPromptSubject('chocolate cake', profile)).toBe('chocolate cake');
     expect(resolveVisualPromptSubject('', { businessCategory: 'cafe' })).toBe('cafe');
+  });
+});
+
+describe('business visual grounding', () => {
+  it('carries service and industry facts without assuming a retail product', () => {
+    const instruction = businessVisualInstruction({
+      businessCategory: 'Agricultural consulting',
+      businessDescription: 'Advises rice farms on soil health',
+      keyOffer: 'Field visits and training',
+      targetAudience: 'Farm cooperatives',
+    });
+    expect(instruction).toContain('Agricultural consulting');
+    expect(instruction).toContain('Field visits and training');
+    expect(instruction).toContain('Farm cooperatives');
+    expect(instruction).toContain('current visual brief takes priority');
+    expect(businessVisualInstruction({})).toBe('');
   });
 });
 
