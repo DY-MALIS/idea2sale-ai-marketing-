@@ -221,7 +221,11 @@ const Sidebar: React.FC<SidebarProps> = ({
         <div className="bg-gradient-to-br from-[#493047] to-[#241a39] p-4 rounded-2xl border border-orange-300/25 mb-6 shadow-lg shadow-black/20">
           <p className="text-xs font-bold text-brand-200 dark:text-brand-300 uppercase tracking-wider mb-1">Pro Plan</p>
           <p className="text-[10px] text-brand-100/70 dark:text-slate-400 mb-3">{t('planProSubtitle')}</p>
-          <button className="w-full py-2 bg-crab-shell hover:bg-red-700 dark:bg-brand-600 dark:hover:bg-brand-500 text-white text-[10px] font-bold rounded-lg transition-all">
+          <button
+            type="button"
+            onClick={() => handleTabChange('billing')}
+            className="w-full py-2 bg-crab-shell hover:bg-red-700 dark:bg-brand-600 dark:hover:bg-brand-500 text-white text-[10px] font-bold rounded-lg transition-all"
+          >
             {t('upgradeNow')}
           </button>
         </div>
