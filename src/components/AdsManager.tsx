@@ -165,10 +165,11 @@ const AdsManager: React.FC = () => {
     setImageAnalysis(null);
     setImageAnalysisError(null);
     try {
+      const businessContext = await getLatestBusinessBranding(user, isDemoMode);
       const response = await fetch('/api/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'productImageAnalyze', imageBase64: base64, imageMimeType: mimeType, sourceType, language: lang }),
+        body: JSON.stringify({ action: 'productImageAnalyze', imageBase64: base64, imageMimeType: mimeType, sourceType, language: lang, businessContext }),
       });
       const data = await response.json();
       if (requestId !== analysisRequestIdRef.current) return;

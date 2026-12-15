@@ -329,7 +329,7 @@ const PromptBuilder: React.FC<PromptBuilderProps> = ({ mode, language, user = nu
   const km = language === 'km';
   const [promptLang, setPromptLang] = useState<PromptLang>(km ? 'km' : 'en');
   const [selection, setSelection] = useState<Selection>({
-    category: 'product',
+    category: 'ai',
     look: 'Cinematic key visual',
     mood: 'premium',
     lighting: 'daylight',
