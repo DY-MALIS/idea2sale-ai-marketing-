@@ -18,6 +18,7 @@ import {
   Send,
   ScanSearch,
   Bookmark,
+  BookOpen,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -194,6 +195,19 @@ const Sidebar: React.FC<SidebarProps> = ({
       </nav>
 
       <div className="p-6 space-y-2">
+        <motion.button
+          whileTap={{ scale: 0.98 }}
+          onClick={() => handleTabChange('help')}
+          className={cn(
+            "w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all",
+            activeTab === 'help'
+              ? "bg-white/10 text-white"
+              : "text-brand-300/70 hover:bg-white/5 hover:text-white dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-brand-300"
+          )}
+        >
+          <BookOpen size={18} />
+          <span className="text-sm font-medium">{language === 'km' ? 'មេរៀនប្រើប្រាស់' : 'How to use AIME'}</span>
+        </motion.button>
         <a
           href="https://t.me/malis7171"
           target="_blank"

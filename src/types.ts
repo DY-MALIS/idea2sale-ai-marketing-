@@ -34,7 +34,8 @@ export type TabType =
   | 'security-center'
   | 'usage-dashboard'
   | 'billing'
-  | 'facebook-scanner';
+  | 'facebook-scanner'
+  | 'help';
 
 export interface TargetPersona {
   name: string;
