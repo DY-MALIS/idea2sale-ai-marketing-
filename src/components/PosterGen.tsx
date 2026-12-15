@@ -211,11 +211,28 @@ const drawDesignedPoster = (ctx: CanvasRenderingContext2D, photo: HTMLImageEleme
     topShade.addColorStop(1, 'rgba(5, 26, 45, 0)');
     ctx.fillStyle = topShade;
     ctx.fillRect(0, 0, w, h * 0.52);
-    const bottomShade = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    // Warms into the accent color instead of staying a flat dark fade, so the
+    // bottom panel reads as one deliberate color move with the accent bar
+    // below rather than a generic dark vignette -- the specific "same flat
+    // template every time" feedback this layout got.
+    const bottomShade = ctx.createLinearGradient(0, h * 0.68, 0, h);
     bottomShade.addColorStop(0, 'rgba(5, 26, 45, 0)');
-    bottomShade.addColorStop(1, 'rgba(5, 26, 45, 0.8)');
+    bottomShade.addColorStop(0.65, 'rgba(5, 26, 45, 0.82)');
+    bottomShade.addColorStop(1, 'rgba(70, 28, 8, 0.88)');
     ctx.fillStyle = bottomShade;
-    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    ctx.fillRect(0, h * 0.68, w, h * 0.32);
+    // A soft diagonal light sweep across the upper-right corner -- the one
+    // deliberate "shine" accent a premium ad key-visual usually has, kept
+    // subtle enough to never compete with the photo or headline.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const sweep = ctx.createLinearGradient(w * 0.55, 0, w, h * 0.42);
+    sweep.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    sweep.addColorStop(0.5, 'rgba(255, 214, 170, 0.16)');
+    sweep.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sweep;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
   } else if (layout === 'fresh') {
     ctx.fillStyle = '#e6f3e8';
     ctx.fillRect(0, 0, w, h);
@@ -229,8 +246,14 @@ const drawDesignedPoster = (ctx: CanvasRenderingContext2D, photo: HTMLImageEleme
     ctx.fillStyle = '#f76d3b';
     ctx.fillRect(Math.round(w * 0.40), 0, Math.round(w * 0.018), h);
   }
+  ctx.save();
+  if (layout === 'campaign') {
+    ctx.shadowColor = 'rgba(255, 121, 44, 0.85)';
+    ctx.shadowBlur = Math.round(w * 0.012);
+  }
   ctx.fillStyle = layout === 'fresh' ? '#16965d' : '#ff792c';
   ctx.fillRect(headlineBox.x, headlineBox.y - Math.round(w * 0.022), Math.round(w * 0.10), Math.max(4, Math.round(w * 0.007)));
+  ctx.restore();
   if (headline.trim()) {
     let fontSize = Math.round(w * (layout === 'editorial' ? 0.056 : 0.071));
     let lines: string[] = [];
@@ -253,10 +276,17 @@ const drawDesignedPoster = (ctx: CanvasRenderingContext2D, photo: HTMLImageEleme
     const height = size * 1.3 + padY * 2;
     const x = margin;
     const y = h - margin - height;
+    ctx.save();
+    if (layout === 'campaign') {
+      ctx.shadowColor = 'rgba(255, 118, 40, 0.55)';
+      ctx.shadowBlur = Math.round(w * 0.02);
+      ctx.shadowOffsetY = Math.round(w * 0.006);
+    }
     ctx.fillStyle = layout === 'fresh' ? '#127344' : '#ff7628';
     ctx.beginPath();
     ctx.roundRect(x, y, width, height, height / 2);
     ctx.fill();
+    ctx.restore();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
