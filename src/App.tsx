@@ -206,6 +206,28 @@ export default function App() {
     </div>;
   }
 
+  if (pathname === '/help') {
+    return <div className="min-h-screen bg-mesh font-sans">
+      <nav aria-label="Help navigation" className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 pt-5">
+        <a href="/" className="font-bold text-brand-700 hover:underline dark:text-brand-300">aime.angkorgate</a>
+        <button type="button" onClick={() => {
+          const nextLanguage = language === 'km' ? 'en' : 'km';
+          setLanguage(nextLanguage);
+          const url = new URL(window.location.href);
+          url.searchParams.set('lang', nextLanguage);
+          window.history.replaceState(null, '', url);
+        }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          {language === 'km' ? 'English' : 'ភាសាខ្មែរ'}
+        </button>
+      </nav>
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <Suspense fallback={<div className="p-10 text-center text-slate-500">{t('processing')}</div>}>
+          <HelpGuide />
+        </Suspense>
+      </div>
+    </div>;
+  }
+
   return (
     <div className="flex flex-col min-h-screen font-sans bg-mesh overflow-x-hidden">
       {/* Top Header with Language Switcher - Always Visible */}

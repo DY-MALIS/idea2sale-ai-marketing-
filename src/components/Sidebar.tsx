@@ -199,14 +199,14 @@ const Sidebar: React.FC<SidebarProps> = ({
           whileTap={{ scale: 0.98 }}
           onClick={() => handleTabChange('help')}
           className={cn(
-            "w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all",
+            "flex min-h-11 w-full items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300",
             activeTab === 'help'
-              ? "bg-white/10 text-white"
-              : "text-brand-300/70 hover:bg-white/5 hover:text-white dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-brand-300"
+              ? "border-orange-300/40 bg-white/10 text-white"
+              : "border-orange-300/25 bg-white/5 text-orange-100 hover:bg-white/10"
           )}
         >
-          <BookOpen size={18} />
-          <span className="text-sm font-medium">{language === 'km' ? 'មេរៀនប្រើប្រាស់' : 'How to use AIME'}</span>
+          <BookOpen size={18} aria-hidden="true" />
+          <span>{language === 'km' ? 'មេរៀនប្រើប្រាស់' : 'How to use AIME'}</span>
         </motion.button>
         <a
           href="https://t.me/malis7171"

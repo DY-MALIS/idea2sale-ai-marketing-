@@ -163,6 +163,9 @@ const Auth = ({ isSignedIn = false }: { isSignedIn?: boolean }) => {
             <a href={`/pricing?lang=${language}`} className="ml-4 inline-flex min-h-12 items-center text-sm font-semibold text-orange-100 underline-offset-4 hover:underline">
               {isKhmer ? 'មើលកញ្ចប់ និងតម្លៃ' : 'See plans & pricing'} <ArrowRight size={16} aria-hidden="true" className="ml-1.5" />
             </a>
+            <a href={`/help?lang=${language}`} className="ml-4 inline-flex min-h-12 items-center text-sm font-semibold text-orange-100 underline-offset-4 hover:underline">
+              {isKhmer ? 'មេរៀនប្រើប្រាស់' : 'How to use AIME'} <ArrowRight size={16} aria-hidden="true" className="ml-1.5" />
+            </a>
           </section>
 
           {!isSignedIn && <section aria-label={copy.welcome} className="mt-36 w-full max-w-[350px] justify-self-center lg:mt-0 lg:self-end lg:justify-self-end lg:pb-7">
