@@ -999,7 +999,18 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     setLoading(true);
     try {
       const businessContext = await getLatestBusinessBranding(user, isDemoMode);
-      const requestedPrompt = options.prompt?.trim() || posterTextPrompt.trim() || posterPrompt.trim()
+      // What the user actually typed in the main brief box is the specific,
+      // deliberate request -- it must win even when they also pressed
+      // "Prompt + Poster" in the category-chip builder below (which supplies
+      // options.prompt). That builder is a generic template for someone who
+      // hasn't described anything yet (e.g. its "Event" chip always composes
+      // "happy customers celebrating... in front of a decorated Cambodian
+      // shop"); it should only be used as a fallback, never override a brief
+      // the user already wrote. The one caller that legitimately needs
+      // options.prompt to win -- the AI Agent automation handoff above --
+      // only ever runs with posterTextPrompt still empty, so this ordering
+      // doesn't change its behavior.
+      const requestedPrompt = posterTextPrompt.trim() || options.prompt?.trim() || posterPrompt.trim()
         || businessContext.keyOffer || businessContext.businessDescription;
       const appreciationPoster = isAppreciationPoster(`${requestedPrompt} ${posterTextPrompt}`);
       let requestedDetails: PosterDetails = { ...posterDetails, ...options.details };
