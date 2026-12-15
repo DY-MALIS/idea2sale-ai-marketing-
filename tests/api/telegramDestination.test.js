@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attributeSharedTelegramPost, resolveTelegramDestination, sharedBotCanPublishToChannel } from '../../api/_telegramDestination.js';
+import { attributeSharedTelegramPost, contentPlanCaptionText, resolveTelegramDestination, sharedBotCanPublishToChannel } from '../../api/_telegramDestination.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -21,6 +21,28 @@ const fakeDb = ({ account = {}, link = null, binding = null, owner = {} } = {}) 
         : binding }),
     }),
   }),
+});
+
+describe('content plan caption text', () => {
+  it('uses the written headline and CTA for an image row instead of the bare planning topic', () => {
+    expect(contentPlanCaptionText({
+      type: 'image', topic: 'AI technology and the future of work',
+      headline: 'AI is changing how Cambodia works', cta: 'Join the free workshop',
+    })).toBe('AI is changing how Cambodia works\n\nJoin the free workshop');
+  });
+
+  it('falls back to the topic when an image row has no headline', () => {
+    expect(contentPlanCaptionText({ type: 'image', topic: 'Weekly update' })).toBe('Weekly update');
+  });
+
+  it('uses the written voice-over script for a video row instead of the bare planning topic', () => {
+    expect(contentPlanCaptionText({ type: 'video', topic: 'Product demo', voiceOverText: 'មើលមុខងារថ្មីរបស់យើងនៅថ្ងៃនេះ!' }))
+      .toBe('មើលមុខងារថ្មីរបស់យើងនៅថ្ងៃនេះ!');
+  });
+
+  it('falls back to the topic when a video row has no voice-over script', () => {
+    expect(contentPlanCaptionText({ type: 'video', topic: 'Behind the scenes' })).toBe('Behind the scenes');
+  });
 });
 
 describe('shared Telegram publishing destination', () => {

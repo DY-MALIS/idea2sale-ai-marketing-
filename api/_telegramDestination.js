@@ -8,6 +8,24 @@ export const isSharedTelegramChannel = (chatId) => {
   return Boolean(destination && ((sharedId && destination === sharedId) || destination === SHARED_CHANNEL_USERNAME));
 };
 
+// The content plan only ever asks the model to write engaging copy into
+// "headline"/"cta" (image rows) or "voiceOverText" (video rows) -- see
+// contentPlanItemFieldRules in api/ai.js. "topic" is just the short internal
+// planning label ("AI technology and the future of work"), never meant to be
+// read by an audience. Auto-publish used to send that bare topic straight to
+// Telegram as the caption; this picks the row's actual written copy instead,
+// falling back to the topic only when a row has none.
+export const contentPlanCaptionText = (item = {}) => {
+  const topic = String(item?.topic || '').trim();
+  if (item?.type === 'image') {
+    const headline = String(item?.headline || '').trim();
+    const cta = String(item?.cta || '').trim();
+    return [headline || topic, cta].filter(Boolean).join('\n\n');
+  }
+  const voiceOverText = String(item?.voiceOverText || '').trim();
+  return voiceOverText || topic;
+};
+
 export async function attributeSharedTelegramPost(db, userId, chatId, content = '') {
   const text = String(content || '').trim();
   if (!isSharedTelegramChannel(chatId)) return text;
