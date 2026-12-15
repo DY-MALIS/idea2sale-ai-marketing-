@@ -6,6 +6,7 @@ import healthHandler from '../_health.js';
 import { syncUserDirectory } from '../_userDirectory.js';
 import { adminDataExplorer } from '../_adminDataExplorer.js';
 import billingStatusHandler from '../_billing.js';
+import { BILLING_PLANS } from '../../shared/billingPlans.js';
 
 const OWNED_COLLECTIONS = ['scheduled_posts', 'campaigns', 'reply_rules', 'audience_activity', 'tiktok_posts'];
 const BACKUP_COLLECTIONS = [
@@ -143,16 +144,18 @@ const getAdminUsers = async (req, res) => {
     const decoded = await requireAdmin(req, db);
     if (!decoded) return res.status(403).json({ error: 'Admin access required.' });
 
-    const [authResult, adminSnapshot, profileSnapshot, conversationSnapshot, ...ownedSnapshots] = await Promise.all([
+    const [authResult, adminSnapshot, profileSnapshot, conversationSnapshot, subscriptionSnapshot, ...ownedSnapshots] = await Promise.all([
       admin.auth().listUsers(1000),
       db.collection('admins').get(),
       db.collection('business_profiles').get(),
       db.collection('agent_conversations').get(),
+      db.collection('subscriptions').get(),
       ...OWNED_COLLECTIONS.map((name) => db.collection(name).get()),
     ]);
     const adminIds = new Set(adminSnapshot.docs.map((doc) => doc.id));
     const profiles = new Map(profileSnapshot.docs.map((doc) => [doc.id, doc.data()]));
     const conversations = new Map(conversationSnapshot.docs.map((doc) => [doc.id, doc.data()]));
+    const subscriptions = new Map(subscriptionSnapshot.docs.map((doc) => [doc.id, doc.data()]));
     const counts = new Map();
     OWNED_COLLECTIONS.forEach((collectionName, index) => {
       ownedSnapshots[index].docs.forEach((doc) => {
@@ -166,6 +169,7 @@ const getAdminUsers = async (req, res) => {
     const users = authResult.users.map((user) => {
       const profile = profiles.get(user.uid) || {};
       const conversation = conversations.get(user.uid) || {};
+      const subscription = subscriptions.get(user.uid) || null;
       return {
         uid: user.uid,
         email: user.email || null,
@@ -177,11 +181,67 @@ const getAdminUsers = async (req, res) => {
         businessName: profile.businessName || null,
         agentMessageCount: Array.isArray(conversation.messages) ? conversation.messages.length : 0,
         dataCounts: counts.get(user.uid) || {},
+        subscription: subscription ? {
+          planId: subscription.planId || null,
+          status: subscription.status || null,
+          currentPeriodStart: subscription.currentPeriodStart || null,
+          currentPeriodEnd: subscription.currentPeriodEnd || null,
+        } : null,
       };
     });
     return res.status(200).json({ users, total: users.length });
   } catch (error) {
     return res.status(500).json({ error: error?.message || 'Could not load admin user data.' });
+  }
+};
+
+// In-app equivalent of scripts/set-subscription.js's manual activation --
+// writes the exact same document shape so both paths stay interchangeable
+// and nothing downstream (billingStatusForUser, reserveBillingUsage) needs
+// to know which one touched a given account.
+const setAdminUserSubscription = async (req, res) => {
+  try {
+    const db = initFirebaseAdmin();
+    const actor = await requireAdmin(req, db);
+    if (!actor) return res.status(403).json({ error: 'Admin access required.' });
+
+    const uid = String(req.body?.uid || '').trim();
+    const planId = String(req.body?.planId || '').trim();
+    const periodStart = String(req.body?.periodStart || '').trim();
+    const periodEnd = String(req.body?.periodEnd || '').trim();
+    if (!uid) return res.status(400).json({ error: 'A user is required.' });
+    if (!BILLING_PLANS[planId] || planId === 'free') return res.status(400).json({ error: 'Choose starter, pro, or business.' });
+    const start = new Date(periodStart);
+    const end = new Date(periodEnd);
+    if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) {
+      return res.status(400).json({ error: 'The billing period must have a valid start and a later end.' });
+    }
+
+    let account;
+    try {
+      account = await admin.auth().getUser(uid);
+    } catch {
+      return res.status(404).json({ error: 'No account found for that user.' });
+    }
+
+    const document = {
+      planId,
+      status: 'active',
+      currentPeriodStart: start.toISOString(),
+      currentPeriodEnd: end.toISOString(),
+      source: 'manual',
+      updatedAt: new Date().toISOString(),
+    };
+    await db.collection('subscriptions').doc(uid).set(document, { merge: true });
+    await logAudit(db, {
+      action: 'admin_subscription_set',
+      actorUid: actor.uid,
+      actorLabel: actor.email || null,
+      meta: { targetUid: uid, targetEmail: account.email || null, planId, currentPeriodStart: document.currentPeriodStart, currentPeriodEnd: document.currentPeriodEnd },
+    });
+    return res.status(200).json({ ok: true, uid, email: account.email || null, ...document });
+  } catch (error) {
+    return res.status(500).json({ error: error?.message || 'Could not update this subscription.' });
   }
 };
 
@@ -225,6 +285,14 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: 'Method not allowed' });
     }
     return getAdminUsers(req, res);
+  }
+
+  if (req.query?.action === 'admin-set-subscription') {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+    return setAdminUserSubscription(req, res);
   }
 
   // SecurityCenter.tsx's Security Overview page tells users this endpoint "only

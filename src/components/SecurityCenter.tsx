@@ -276,6 +276,13 @@ const AdminBackupPanel: React.FC = () => {
   );
 };
 
+interface AdminUserSubscription {
+  planId: string | null;
+  status: string | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+}
+
 interface AdminUserSummary {
   uid: string;
   email?: string | null;
@@ -287,17 +294,55 @@ interface AdminUserSummary {
   lastSignInAt?: string | null;
   agentMessageCount: number;
   dataCounts: Record<string, number>;
+  subscription: AdminUserSubscription | null;
 }
+
+const PAID_PLAN_LABELS: Record<string, string> = { starter: 'Starter', pro: 'Pro', business: 'Business' };
+const PLAN_DURATIONS = [
+  { label: '1 month', months: 1 },
+  { label: '3 months', months: 3 },
+  { label: '1 year', months: 12 },
+];
+
+// A subscription document can exist but have already lapsed (end date in the
+// past) -- that account is back on Free even though a record is still there,
+// same check activePlan()/api/_billing.js uses server-side for enforcement.
+const activePaidPlanLabel = (subscription: AdminUserSubscription | null): string | null => {
+  if (!subscription?.planId || subscription.status !== 'active' || !subscription.currentPeriodEnd) return null;
+  const end = new Date(subscription.currentPeriodEnd);
+  if (Number.isNaN(end.getTime()) || end.getTime() <= Date.now()) return null;
+  const label = PAID_PLAN_LABELS[subscription.planId];
+  return label ? `${label} · until ${end.toLocaleDateString()}` : null;
+};
 
 const AdminUserDataPanel: React.FC = () => {
   const { isAdmin, checking } = useIsAdmin();
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [planTarget, setPlanTarget] = useState<AdminUserSummary | null>(null);
   const accountGroups = [
     { title: 'Admins', accounts: users.filter((item) => item.isAdmin) },
     { title: 'Users', accounts: users.filter((item) => !item.isAdmin) },
   ];
+
+  const loadUsers = async (signal?: AbortSignal) => {
+    if (!auth.currentUser) return;
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const response = await fetch('/api/config/check?action=admin-users', {
+        headers: { Authorization: `Bearer ${idToken}` },
+        signal,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not load users.');
+      setUsers(Array.isArray(data.users) ? data.users : []);
+    } catch (loadError: any) {
+      if (loadError?.name !== 'AbortError') setError(loadError?.message || 'Could not load users.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (checking) return;
@@ -305,25 +350,8 @@ const AdminUserDataPanel: React.FC = () => {
       setLoading(false);
       return;
     }
-
     const controller = new AbortController();
-    const loadUsers = async () => {
-      try {
-        const idToken = await auth.currentUser?.getIdToken();
-        const response = await fetch('/api/config/check?action=admin-users', {
-          headers: { Authorization: `Bearer ${idToken}` },
-          signal: controller.signal,
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || 'Could not load users.');
-        setUsers(Array.isArray(data.users) ? data.users : []);
-      } catch (loadError: any) {
-        if (loadError?.name !== 'AbortError') setError(loadError?.message || 'Could not load users.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    void loadUsers();
+    void loadUsers(controller.signal);
     return () => controller.abort();
   }, [checking, isAdmin]);
 
@@ -347,12 +375,14 @@ const AdminUserDataPanel: React.FC = () => {
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900/40 dark:text-slate-400">
               <tr>
                 <th className="px-6 py-3">User</th>
+                <th className="px-4 py-3">Plan</th>
                 <th className="px-4 py-3">Scheduled</th>
                 <th className="px-4 py-3">Campaigns</th>
                 <th className="px-4 py-3">Rules</th>
                 <th className="px-4 py-3">Audience</th>
                 <th className="px-4 py-3">AI messages</th>
                 <th className="px-4 py-3">Last sign-in</th>
+                <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
@@ -362,23 +392,137 @@ const AdminUserDataPanel: React.FC = () => {
                     <p className="font-semibold text-slate-900 dark:text-slate-100">{item.email || item.displayName || 'No email'}</p>
                     <p className="mt-1 max-w-64 truncate text-xs text-slate-400" title={item.uid}>{item.businessName || item.uid}</p>
                   </td>
+                  <td className="px-4 py-4">
+                    {activePaidPlanLabel(item.subscription) ? (
+                      <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                        {activePaidPlanLabel(item.subscription)}
+                      </span>
+                    ) : (
+                      <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500 dark:bg-slate-700 dark:text-slate-300">Free</span>
+                    )}
+                  </td>
                   <td className="px-4 py-4">{item.dataCounts.scheduled_posts || 0}</td>
                   <td className="px-4 py-4">{item.dataCounts.campaigns || 0}</td>
                   <td className="px-4 py-4">{item.dataCounts.reply_rules || 0}</td>
                   <td className="px-4 py-4">{item.dataCounts.audience_activity || 0}</td>
                   <td className="px-4 py-4">{item.agentMessageCount || 0}</td>
                   <td className="px-4 py-4 text-xs text-slate-500">{item.lastSignInAt ? new Date(item.lastSignInAt).toLocaleString() : '—'}</td>
+                  <td className="px-4 py-4">
+                    <button
+                      type="button"
+                      onClick={() => setPlanTarget(item)}
+                      className="whitespace-nowrap rounded-lg border border-brand-300 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-50 dark:border-slate-600 dark:text-brand-400 dark:hover:bg-slate-700"
+                    >
+                      Set plan
+                    </button>
+                  </td>
                 </tr>
               ))}
               {accounts.length === 0 && (
-                <tr><td colSpan={7} className="px-6 py-6 text-center text-slate-500 dark:text-slate-400">No {title.toLowerCase()} found.</td></tr>
+                <tr><td colSpan={9} className="px-6 py-6 text-center text-slate-500 dark:text-slate-400">No {title.toLowerCase()} found.</td></tr>
               )}
             </tbody>
             </table>
           </div>
         </div>
       ))}
+      {planTarget && (
+        <SetPlanModal
+          user={planTarget}
+          onClose={() => setPlanTarget(null)}
+          onSaved={() => { setPlanTarget(null); void loadUsers(); }}
+        />
+      )}
     </section>
+  );
+};
+
+const SetPlanModal: React.FC<{ user: AdminUserSummary; onClose: () => void; onSaved: () => void }> = ({ user, onClose, onSaved }) => {
+  const [planId, setPlanId] = useState<'starter' | 'pro' | 'business'>('starter');
+  const [months, setMonths] = useState(1);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    if (!auth.currentUser) return;
+    setSaving(true);
+    setError('');
+    try {
+      const periodStart = new Date();
+      const periodEnd = new Date(periodStart);
+      periodEnd.setMonth(periodEnd.getMonth() + months);
+      const idToken = await auth.currentUser.getIdToken();
+      const response = await fetch('/api/config/check?action=admin-set-subscription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ uid: user.uid, planId, periodStart: periodStart.toISOString(), periodEnd: periodEnd.toISOString() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not activate this plan.');
+      onSaved();
+    } catch (saveError: any) {
+      setError(saveError?.message || 'Could not activate this plan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !saving && onClose()} />
+      <div className="relative w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-800">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-slate-950 dark:text-slate-100">Set plan</h3>
+            <p className="mt-1 max-w-64 truncate text-sm text-slate-500 dark:text-slate-400">{user.email || user.uid}</p>
+          </div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="rounded-xl p-1.5 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-700">
+            <X className="h-5 w-5 text-slate-400" />
+          </button>
+        </div>
+
+        <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Plan</label>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {(['starter', 'pro', 'business'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setPlanId(option)}
+              aria-pressed={planId === option}
+              className={`rounded-lg border px-3 py-2 text-sm font-bold capitalize ${planId === option ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-700 dark:border-slate-600 dark:text-slate-200'}`}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+
+        <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Duration</label>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {PLAN_DURATIONS.map((option) => (
+            <button
+              key={option.months}
+              type="button"
+              onClick={() => setMonths(option.months)}
+              aria-pressed={months === option.months}
+              className={`rounded-lg border px-3 py-2 text-sm font-bold ${months === option.months ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-700 dark:border-slate-600 dark:text-slate-200'}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
+        {error && <p role="alert" className="mt-4 text-sm text-red-600">{error}</p>}
+
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving}
+          className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Activate {PAID_PLAN_LABELS[planId]}
+        </button>
+      </div>
+    </div>
   );
 };
 
@@ -648,6 +792,7 @@ const ACTION_LABELS: Record<string, string> = {
   scheduled_post_created: 'Created a scheduled post',
   audience_activity_trained: 'Trained scheduler audience activity',
   business_profile_updated: 'Updated a business profile',
+  admin_subscription_set: 'Activated a paid plan for a user',
 };
 
 const AuditLogPanel: React.FC = () => {
