@@ -10,13 +10,12 @@ export const useIsAdmin = () => {
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    if (isDemoMode) {
-      setIsAdmin(true);
-      setChecking(false);
-      return;
-    }
-
-    if (!user) {
+    // A demo/guest session has no real uid and no admins/{uid} document --
+    // it can never legitimately be an admin. Several consumers of this hook
+    // (CRM.tsx, Automation.tsx) gate admin-only UI on `isAdmin` alone with no
+    // separate `!isDemoMode` check of their own, so reporting true here was a
+    // real way for any demo visitor to see "All accounts (Admin)" controls.
+    if (isDemoMode || !user) {
       setIsAdmin(false);
       setChecking(false);
       return;
