@@ -1,5 +1,5 @@
 import { Receiver } from '@upstash/qstash';
-import { attributeSharedTelegramPost } from '../_telegramDestination.js';
+import { attributeSharedTelegramPost, contentPlanCaptionText } from '../_telegramDestination.js';
 import runScheduled from './run-scheduled.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
@@ -244,7 +244,7 @@ export const processContentPlanVideo = async (db, itemId, req) => {
       }
 
       const caption = formatTelegramHtml(truncateForTelegram(
-        await attributeSharedTelegramPost(db, item.userId, chatId, item.topic), TELEGRAM_CAPTION_LIMIT));
+        await attributeSharedTelegramPost(db, item.userId, chatId, contentPlanCaptionText(item)), TELEGRAM_CAPTION_LIMIT));
       const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/sendVideo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

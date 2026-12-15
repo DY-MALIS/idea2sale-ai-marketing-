@@ -19,7 +19,7 @@ import { preparePlanVideoSpeech } from '../_videoSpeech.js';
 import { generateKhmerSpeech } from '../_khmerNarration.js';
 import { applyPosterTextOverlay } from '../_posterOverlay.js';
 import { getUntransformedImageKitVideoUrl } from '../../shared/imageKitUrl.js';
-import { attributeSharedTelegramPost, resolveTelegramDestination as resolveAccountTelegramDestination } from '../_telegramDestination.js';
+import { attributeSharedTelegramPost, contentPlanCaptionText, resolveTelegramDestination as resolveAccountTelegramDestination } from '../_telegramDestination.js';
 import { validateTelegramConnection, telegramFailure, TelegramConnectionError } from '../_telegramConnection.js';
 import { telegramRetryPlan } from '../_telegramRetry.js';
 import { queueContentPlanDestinations } from '../_contentPlanFanout.js';
@@ -1277,7 +1277,7 @@ export default async function handler(req, res) {
           continue;
         }
 
-        const caption = telegramTextFor(await attributeSharedTelegramPost(db, item.userId, chatId, item.topic), TELEGRAM_CAPTION_LIMIT);
+        const caption = telegramTextFor(await attributeSharedTelegramPost(db, item.userId, chatId, contentPlanCaptionText(item)), TELEGRAM_CAPTION_LIMIT);
         const telegramResponse = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
