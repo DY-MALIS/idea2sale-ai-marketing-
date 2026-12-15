@@ -21,6 +21,7 @@ const SecurityCenter = lazy(() => import('./components/SecurityCenter'));
 const UsageDashboard = lazy(() => import('./components/UsageDashboard'));
 const BillingPage = lazy(() => import('./components/BillingPage'));
 const FacebookScanner = lazy(() => import('./components/FacebookScanner'));
+const HelpGuide = lazy(() => import('./components/HelpGuide'));
 import BusinessProfile from './components/BusinessProfile';
 import ErrorBoundary from './components/ErrorBoundary';
 import { CreativeAutomationRequest, ScheduleHandoffRequest, TabType } from './types';
@@ -163,6 +164,7 @@ export default function App() {
       case 'usage-dashboard': return <UsageDashboard />;
       case 'billing': return <BillingPage />;
       case 'facebook-scanner': return <FacebookScanner onCreativeAutomation={handleCreativeAutomation} />;
+      case 'help': return <HelpGuide />;
       default: return <Copywriter />;
     }
   };
