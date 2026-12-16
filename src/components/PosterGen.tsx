@@ -879,20 +879,35 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         const mode = (await modeResponse.json()).mode === 'direct' ? 'direct' : 'inbox';
         if (cancelled) return;
         setTiktokPhotoMode(mode);
-        if (mode === 'direct') {
-          const response = await fetch('/api/tiktok/publish?action=creatorInfo', {
-            headers: { Authorization: `Bearer ${await user.getIdToken()}` },
-          });
-          const data = await response.json();
-          if (!response.ok || !data.creator) throw new Error(data.error?.message || 'Could not load TikTok creator settings.');
-          if (!cancelled) setTiktokCreator(data.creator);
-        }
       } catch (error: any) {
-        if (!cancelled) setTiktokCreatorError(error?.message || 'Could not load TikTok photo settings.');
+        if (!cancelled) {
+          setTiktokPhotoMode('inbox');
+          setTiktokCreatorError(error?.message || 'Could not load TikTok photo settings.');
+        }
       }
     })();
     return () => { cancelled = true; };
   }, [tiktokUser?.open_id, user?.uid]);
+
+  React.useEffect(() => {
+    if (!tiktokUser || !user || tiktokPhotoMode !== 'direct') return;
+    let cancelled = false;
+    setTiktokCreator(null);
+    setTiktokCreatorError('');
+    void (async () => {
+      try {
+        const response = await fetch('/api/tiktok/publish?action=creatorInfo', {
+          headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+        });
+        const data = await response.json();
+        if (!response.ok || !data.creator) throw new Error(data.error?.message || 'Could not load TikTok creator settings.');
+        if (!cancelled) setTiktokCreator(data.creator);
+      } catch (error: any) {
+        if (!cancelled) setTiktokCreatorError(error?.message || 'Could not load TikTok creator settings.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [tiktokPhotoMode, tiktokUser?.open_id, user?.uid]);
 
   const handleTikTokAuth = async () => {
     if (isAuthenticating) {
@@ -933,7 +948,22 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     if (!generatedImage || isPostingTikTok || tiktokPhotoMode === 'loading') return;
     setIsPostingTikTok(true);
     try {
-      const title = `${posterDetails.headline} — ${posterDetails.cta}`.slice(0, 90);
+      const title = [posterDetails.headline, posterDetails.cta].filter(Boolean).join(' — ').slice(0, 90) || 'AI-created image';
+      let photoSource: { imageDataUrl: string } | { imageUrl: string };
+      if (/^data:image\/(?:png|jpeg|webp);base64,/i.test(generatedImage)) {
+        const original = await (await fetch(generatedImage)).blob();
+        const file = new File([original], 'tiktok-photo.png', { type: original.type || 'image/png' });
+        let imageDataUrl = await optimizedImageDataUrl(file, { maxDimension: 1600, outputType: 'image/jpeg', quality: 0.86 });
+        if (imageDataUrl.length > 3_000_000) {
+          imageDataUrl = await optimizedImageDataUrl(file, { maxDimension: 1200, outputType: 'image/jpeg', quality: 0.76 });
+        }
+        if (imageDataUrl.length > 3_500_000) throw new Error('This image is too large to send to TikTok. Download it and upload it in TikTok.');
+        photoSource = { imageDataUrl };
+      } else if (/^https:\/\//i.test(generatedImage)) {
+        photoSource = { imageUrl: generatedImage };
+      } else {
+        throw new Error('This image cannot be sent to TikTok. Download it and upload it in TikTok.');
+      }
       const idToken = user ? await user.getIdToken().catch(() => null) : null;
       const res = await fetch('/api/tiktok/publish-photo', {
         method: 'POST',
@@ -941,7 +971,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
           'Content-Type': 'application/json',
           ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         },
-        body: JSON.stringify({ imageDataUrl: generatedImage, title, directPostOptions: {
+        body: JSON.stringify({ ...photoSource, title, mode: tiktokPhotoMode, directPostOptions: {
           privacyLevel: tiktokPrivacy, allowComment: tiktokAllowComment,
           commercialDisclosure: tiktokCommercial, ownBrand: tiktokOwnBrand,
           brandedContent: tiktokBrandedContent, consent: tiktokConsent,
@@ -954,7 +984,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         throw new Error(data.error?.message || 'Publishing failed');
       }
     } catch (error: any) {
-      notify(`${t('postFailed')}: ${error.message}\n\nMake sure Vercel has TIKTOK_SCOPES with video.upload/video.publish, then reconnect TikTok so the new permission is included in the access token.`, 'error');
+      notify(`${t('postFailed')}: ${error.message}`, 'error');
     } finally {
       setIsPostingTikTok(false);
     }
@@ -1728,6 +1758,23 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
               {loading && generatedImage && <p className="mt-3 text-sm text-brand-600" role="status">{language === 'km' ? 'កំពុងបង្កើតកំណែថ្មី… រូបមុននៅតែបង្ហាញ។' : 'Creating a new version… The previous image stays visible.'}</p>}
 
 
+              {generatedImage && tiktokUser && (
+                <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-sm dark:border-slate-600 dark:bg-slate-800">
+                  <label htmlFor="photo-tiktok-mode" className="mb-2 block font-semibold text-slate-800 dark:text-slate-100">
+                    {language === 'km' ? 'ជ្រើសរើសរបៀបផុសទៅ TikTok' : 'Choose how to send this photo to TikTok'}
+                  </label>
+                  <select id="photo-tiktok-mode" value={tiktokPhotoMode} disabled={tiktokPhotoMode === 'loading' || isPostingTikTok}
+                    onChange={(event) => setTiktokPhotoMode(event.target.value as 'direct' | 'inbox')}
+                    className="w-full rounded-lg border border-slate-300 bg-white p-2 text-slate-900 dark:border-slate-600 dark:bg-slate-700 dark:text-white">
+                    {tiktokPhotoMode === 'loading' && <option value="loading">Loading...</option>}
+                    <option value="direct">{language === 'km' ? 'ផុសផ្ទាល់ទៅគណនី TikTok' : 'Publish directly to my TikTok account'}</option>
+                    <option value="inbox">{language === 'km' ? 'ផ្ញើជាសេចក្តីព្រាងទៅ TikTok' : 'Send a draft to TikTok'}</option>
+                  </select>
+                  {tiktokPhotoMode === 'inbox' && <p className="mt-2 text-slate-600 dark:text-slate-300">
+                    {language === 'km' ? 'បន្ទាប់ពីផ្ញើ សូមបើក TikTok ដើម្បីពិនិត្យ និងចុចផុស។' : 'Open TikTok afterward to review the draft and finish posting.'}
+                  </p>}
+                </div>
+              )}
               {generatedImage && tiktokUser && tiktokPhotoMode === 'direct' && (
                 <div className="mt-6 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
                   <p className="font-semibold">Direct Post to TikTok {tiktokCreator?.creator_nickname || tiktokCreator?.creator_username || ''}</p>
@@ -1765,7 +1812,9 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                           <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.06 3.42-.01 6.83-.02 10.25-.17 4.14-4.23 7.25-8.26 6.5-3.94-.73-6.47-5.11-4.67-8.73 1.14-2.2 3.86-3.54 6.32-3.14.05 1.58 0 3.16 0 4.74-1.57-.14-3.29.35-4.23 1.71-.96 1.39-.64 3.55.75 4.53 1.38.97 3.56.64 4.53-.75.28-.38.39-.84.41-1.3.02-3.58 0-7.17.01-10.75 0-2.87 0-5.74 0-8.61z"/>
                         </svg>
                       )}
-                      {t('postToTiktok')} (@{tiktokUser.display_name || tiktokUser.username || tiktokUser.open_id})
+                      {tiktokPhotoMode === 'inbox'
+                        ? (language === 'km' ? 'ផ្ញើរូបជាសេចក្តីព្រាង' : 'Send photo as draft')
+                        : (language === 'km' ? 'ផុសរូបទៅ TikTok' : 'Publish photo to TikTok')} (@{tiktokUser.display_name || tiktokUser.username || tiktokUser.open_id})
                     </button>
                   ) : (
                     <button
@@ -1791,6 +1840,14 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
                   </button>
                 </div>
               )}
+              {generatedImage && <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+                <button type="button" onClick={handleDownload} className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">
+                  {language === 'km' ? 'ទាញយករូបសម្រាប់ TikTok' : 'Download image for TikTok'}
+                </button>
+                <a href="https://www.tiktok.com/upload" target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-600 underline dark:text-brand-300">
+                  {language === 'km' ? 'បើក TikTok ដើម្បីផុសដោយខ្លួនឯង' : 'Open TikTok to post manually'}
+                </a>
+              </div>}
             </div>
           </div>
         </div>
