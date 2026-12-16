@@ -26,5 +26,7 @@ export const advanceVoiceTurn = (
   const heardSpeech = previous.heardSpeech || speechMs >= 240;
   const silenceMs = heardSpeech ? speaking ? 0 : previous.silenceMs + delta : 0;
   const state = { elapsedMs: previous.elapsedMs + delta, speechMs, silenceMs, heardSpeech };
-  return { state, shouldSubmit: heardSpeech && (silenceMs >= 1700 || state.elapsedMs >= 90000) };
+  // A natural pause after a question should trigger the reply promptly.
+  // Keep enough headroom for short pauses within a sentence.
+  return { state, shouldSubmit: heardSpeech && (silenceMs >= 900 || state.elapsedMs >= 90000) };
 };
