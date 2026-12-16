@@ -87,6 +87,11 @@ npm run dev
    The Developer Portal's **Direct Post** switch enables the API but does not remove the **Reapply** usage
    restriction; TikTok must approve its audit before public Direct Post works. The app transfers videos with
    `FILE_UPLOAD`, so **Verify domains** is not needed for this video flow (it applies to `PULL_FROM_URL`).
+   For **photos**, verify the domain in `APP_URL` (for production, `aime.angkorgate.ai`) in the TikTok Developer
+   Portal's Content Posting API **URL properties**. Photo posting always uses `PULL_FROM_URL`; the app serves
+   uploaded photos from its own domain through a short-lived signed URL, without redirecting TikTok to ImageKit.
+   The image screen lets the owner choose a TikTok draft or a direct photo post. Direct photo posts require the
+   `video.publish` scope, creator-selected visibility, consent, and the Direct Post setting in the developer app.
 5. **Scheduled/auto-post videos** (Smart Scheduler → TikTok) publish via a cron job
    (`api/tiktok/publish.js?action=cron`), not a browser session, so it needs its own persisted token: connect
    TikTok once (any "Connect TikTok" button) after deploying — `api/tiktok/callback.js` then stores the
