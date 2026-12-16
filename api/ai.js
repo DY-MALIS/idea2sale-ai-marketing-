@@ -1583,7 +1583,15 @@ export default async function handler(req, res) {
         : [];
       if (!message && !images.length) return res.status(400).json({ error: 'Please enter a question or content request.' });
       const detectedLanguage = String(req.body?.detectedLanguage || '').toLowerCase();
-      const responseLanguage = resolveAgentReplyLanguage(message, detectedLanguage);
+      // A speech recognizer may romanize Khmer. Honor an explicit call choice;
+      // in Auto, let the model use the language of the spoken request.
+      const voiceLanguage = liveVoice ? String(req.body?.voiceLanguage || 'auto') : 'auto';
+      const inferredLanguage = resolveAgentReplyLanguage(message, detectedLanguage);
+      const responseLanguage = voiceLanguage === 'km' ? 'Khmer'
+        : voiceLanguage === 'en' ? 'English'
+          : liveVoice && voiceLanguage === 'auto' && inferredLanguage === 'English'
+            ? 'the language of the latest spoken user message'
+            : inferredLanguage;
 
       const historyText = history
         .filter((item) => item?.role === 'assistant' || item?.role === 'user')
