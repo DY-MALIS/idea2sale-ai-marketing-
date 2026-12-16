@@ -171,10 +171,16 @@ export const runVoiceConversationFallback = async (
         options.onSpeaking();
         const cleanReply = reply.replace(/```[\s\S]*?```/g, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
           .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*_`>|]/g, ' ').trim();
-        const segments = splitSpeechByLanguage(cleanReply);
+        // Khmer/English benefit from script-specific voices. Keep any other
+        // writing system intact and let the speech model infer its language.
+        const hasOtherScript = [...cleanReply.matchAll(/\p{L}/gu)]
+          .some(([letter]) => !/[A-Za-z\u1780-\u17FF]/u.test(letter));
+        const segments = hasOtherScript
+          ? [{ text: cleanReply, language: 'auto' }]
+          : splitSpeechByLanguage(cleanReply);
         const generateSegment = (segment: { text: string; language: string }) => operations.requestJson({
           action: 'ttsGenerate', input: segment.text,
-          languageHint: segment.language === 'km' ? 'Khmer' : 'English', conversation: true,
+          languageHint: segment.language === 'km' ? 'Khmer' : segment.language === 'en' ? 'English' : 'auto', conversation: true,
           strictVoiceLanguage: segment.language === 'km',
           voice: options.voiceGenderHint?.() === 'Male' ? 'onyx' : undefined,
         }, signal);

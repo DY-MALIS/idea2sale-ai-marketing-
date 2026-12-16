@@ -613,7 +613,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
   const [businessContext, setBusinessContext] = useState<AgentBusinessContext | null>(null);
   // Speech language is independent of the UI language. Auto allows Khmer,
   // English, and mixed turns; explicit choices guide the live audio model.
-  const [voiceInputLanguage, setVoiceInputLanguage] = useState<'auto' | 'km' | 'en'>(language === 'km' ? 'km' : 'auto');
+  const [voiceInputLanguage, setVoiceInputLanguage] = useState<'auto' | 'km' | 'en'>('auto');
   const voiceInputLanguageRef = useRef(voiceInputLanguage);
   // Picks both which Gemini voice speaks (Achird/Aoede) and the gendered
   // delivery style sent alongside it (firm for male, gentle for female) --
@@ -1500,6 +1500,7 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
           platform: 'Auto',
           mode: 'auto',
           liveVoice: spoken,
+          voiceLanguage: spoken ? voiceInputLanguageRef.current : undefined,
           language,
           detectedLanguage: message ? detectMessageLanguage(message) : language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -2269,6 +2270,12 @@ const AIAgent: React.FC<AIAgentProps> = ({ onCreativeAutomation }) => {
                   <div className="mt-5 w-full max-w-2xl rounded-2xl border border-brand-200 bg-brand-50/70 p-4 dark:border-slate-600 dark:bg-slate-800/95">
                     <AgentDocumentCard document={voiceDocument} language={language} onDownload={handleDocumentDownload} />
                   </div>
+                )}
+                {isSpeaking && voiceTransport === 'live' && (
+                  <button type="button" onClick={() => geminiLiveSessionRef.current?.stopTalking()}
+                    className="mt-6 px-5 py-3 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 font-bold">
+                    {language === 'km' ? 'បញ្ឈប់ចម្លើយ ដើម្បីសួរបន្ត' : 'Stop answer and ask again'}
+                  </button>
                 )}
                 <button type="button" onClick={stopLiveVoice} className="mt-8 px-5 py-3 rounded-xl border border-red-200 bg-red-50 text-red-600 font-bold">
                   {language === 'km' ? 'បញ្ចប់ការហៅ' : 'End call'}

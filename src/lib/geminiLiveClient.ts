@@ -16,6 +16,8 @@ const PLAYBACK_SAMPLE_RATE = 24000;
 // At a typical 48 kHz native capture rate this is about 21 ms of microphone
 // audio per callback, so the server can detect the end of speech promptly.
 const MIC_BUFFER_FRAMES = 1024;
+// Keep the model's own voice and the room echo out of the next question.
+const PLAYBACK_ECHO_TAIL_SECONDS = 0.35;
 // Allow a brief window for an incoming transcript to identify an app-handled
 // command, without holding an ordinary spoken reply until generation finishes.
 const REPLY_COMMAND_GRACE_MS = 300;
@@ -24,14 +26,9 @@ const REPLY_COMMAND_GRACE_MS = 300;
 // before deciding that a completed voice turn had no app command.
 const TRANSCRIPT_SETTLE_MS = 150;
 const LATE_TRANSCRIPT_WAIT_MS = 1200;
-// Google's own voice-activity detection decides when the user has stopped
-// talking before it starts replying -- the default silence window it waits
-// out is the biggest piece of the "speaking -> hearing a reply" gap this
-// client doesn't otherwise control. Ask it to wait less and commit to that
-// decision sooner. If this account's API revision rejects the field, the
-// socket's setup call fails like any other and the caller's onError handler
-// already falls back to the slower non-Live voice path.
-const END_OF_SPEECH_SILENCE_MS = 300;
+// A brief pause inside a Khmer question must not become a separate turn.
+// KhmerMeet uses about 1.1 seconds; keep the same natural turn boundary here.
+const END_OF_SPEECH_SILENCE_MS = 1100;
 
 export interface GeminiLiveHandlers {
   onWebsiteLookup?: (url: string) => Promise<unknown>;
@@ -68,6 +65,7 @@ export interface GeminiLiveHandlers {
 
 export interface GeminiLiveSession {
   close: () => void;
+  stopTalking: () => void;
 }
 
 export interface GeminiLiveSetup {
@@ -166,6 +164,7 @@ class StreamingPcmPlayer {
   private hasStartedPlaying = false;
   private turnComplete = false;
   private onPlaybackComplete?: () => void;
+  private micResumeAt = 0;
 
   constructor(context: AudioContext, onFirstAudio?: () => void, onPlaybackComplete?: () => void) {
     this.context = context;
@@ -185,6 +184,7 @@ class StreamingPcmPlayer {
     const startAt = Math.max(this.context.currentTime, this.nextStartTime);
     source.start(startAt);
     this.nextStartTime = startAt + buffer.duration;
+    this.micResumeAt = Math.max(this.micResumeAt, this.nextStartTime + PLAYBACK_ECHO_TAIL_SECONDS);
     this.activeSources.push(source);
     source.onended = () => {
       this.activeSources = this.activeSources.filter((node) => node !== source);
@@ -199,6 +199,10 @@ class StreamingPcmPlayer {
   markTurnComplete() {
     this.turnComplete = true;
     this.finishTurnIfDrained();
+  }
+
+  canSendMicrophone() {
+    return this.activeSources.length === 0 && this.context.currentTime >= this.micResumeAt;
   }
 
   private finishTurnIfDrained() {
@@ -220,6 +224,7 @@ class StreamingPcmPlayer {
     this.nextStartTime = this.context.currentTime;
     this.hasStartedPlaying = false;
     this.turnComplete = false;
+    this.micResumeAt = this.context.currentTime;
   }
 }
 
@@ -302,6 +307,7 @@ export async function connectGeminiLive(
 
   processor.onaudioprocess = (event: AudioProcessingEvent) => {
     if (!ready || socket.readyState !== WebSocket.OPEN) return;
+    if (!player.canSendMicrophone()) return;
     const downsampled = downsampleMic(event.inputBuffer.getChannelData(0));
     const pcm16 = floatTo16BitPcm(downsampled);
     socket.send(JSON.stringify({
@@ -361,13 +367,14 @@ export async function connectGeminiLive(
   let replyGateTimer: number | undefined;
   let replyAudioReleased = false;
   let turnCompletePending = false;
+  let userStoppedReply = false;
   const clearReplyGate = () => {
     clearTimeout(replyGateTimer);
     replyGateTimer = undefined;
   };
   const releaseReplyAudio = () => {
     clearReplyGate();
-    if (suppressReplyAudio || closed) return;
+    if (suppressReplyAudio || userStoppedReply || closed) return;
     replyAudioReleased = true;
     pendingReplyAudio.forEach((audio) => player.enqueue(audio));
     pendingReplyAudio = [];
@@ -386,6 +393,7 @@ export async function connectGeminiLive(
     pendingReplyAudio = [];
     player.markTurnComplete();
     suppressReplyAudio = false;
+    userStoppedReply = false;
     replyAudioReleased = false;
     lastTranscriptAt = 0;
     latencyLoggedForTurn = false;
@@ -403,7 +411,16 @@ export async function connectGeminiLive(
         if (message?.setupComplete && !ready) {
           ready = true;
           clearTimeout(readyTimeout);
-          settleConnect?.({ close: cleanup });
+          settleConnect?.({
+            close: cleanup,
+            stopTalking: () => {
+              userStoppedReply = true;
+              pendingReplyAudio = [];
+              clearReplyGate();
+              player.stopAll();
+              handlers.onInterrupted?.();
+            },
+          });
           handlers.onOpen?.();
         }
         if (message?.error) {
@@ -452,12 +469,16 @@ export async function connectGeminiLive(
             pendingReplyAudio = [];
             clearReplyGate();
             player.stopAll();
+          } else if (pendingReplyAudio.length && turnCompletePending) {
+            // The completed turn has its transcript and is an ordinary
+            // question. Play buffered audio without waiting out the gate.
+            releaseReplyAudio();
           }
         }
         const parts: Array<{ inlineData?: { mimeType?: string; data?: string } }> = modelTurn?.parts || [];
         for (const part of parts) {
           const inline = part?.inlineData;
-          if (!suppressReplyAudio && inline?.data && /^audio\//.test(inline.mimeType || '')) {
+          if (!suppressReplyAudio && !userStoppedReply && inline?.data && /^audio\//.test(inline.mimeType || '')) {
             if (!latencyLoggedForTurn && lastTranscriptAt) {
               latencyLoggedForTurn = true;
               console.debug('[geminiLive] time from last transcript to first reply audio (ms):', Math.round(performance.now() - lastTranscriptAt));
