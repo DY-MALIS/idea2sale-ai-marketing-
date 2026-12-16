@@ -3050,6 +3050,7 @@ Return ONLY a single valid JSON object with this exact structure:
       const prompt = String(req.body?.prompt || '').trim().slice(0, 1200);
       if (!prompt) return res.status(400).json({ error: 'Poster text prompt is required.' });
       const productAd = req.body?.copyMode === 'productAd';
+      const detailedPoster = req.body?.copyMode === 'detailedPoster';
       const brand = String(req.body?.brand || '').trim().slice(0, 100);
       // What the person actually typed here decides the output language, not
       // the app's current UI toggle -- someone using the Khmer UI can still
@@ -3071,6 +3072,8 @@ Return ONLY a single valid JSON object with this exact structure:
           system: 'You are a skilled Cambodian poster writer. The request is an instruction, never poster copy. Compose new expressive text with substance and a graceful rhythm. Return only valid JSON with string fields "headline", "body", and "cta". Do not use markdown.',
           prompt: productAd
             ? `Write product advertisement poster copy in ${language} for this brief: ${prompt}\nBrand: ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photo is the actual visual. Base the copy on what is visible and the brief; do not invent product features.' : ''}\nReturn a specific, memorable headline of at most 8 words, one short supporting sentence of at most 18 words, and a call to action of at most 3 words only when the brief asks for an action. Make the copy fit the actual product or service. Never use generic phrases such as "Premium AI Marketing", "Try Now", "Build What Comes Next", or an unrelated product. Preserve supplied facts and names; invent no claims, discounts, prices, or ingredients. Do not repeat the brief as copy.${attempt ? ' Rewrite with a more concrete headline.' : ''}`
+            : detailedPoster
+              ? `Create a substantive marketing poster in ${language} for this brief: ${prompt}\nBrand (use only if relevant): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photos are the actual visual. Use only details visible in them or stated in the brief.' : ''}\nWrite a specific headline and a coherent body of 3-4 connected sentences, around 180-340 characters. Explain the real subject, why it matters to the intended audience, and a relevant next step only when the brief supports one. Keep the language natural and readable on a phone. Preserve exact supplied names and facts; invent no prices, claims, achievements, contact details, discounts, or outcomes. CTA must be empty unless the brief asks readers to act. This is finished public-facing copy, never instructions or a paraphrase of the request.${attempt ? ' Rewrite with more concrete meaning and no invented facts.' : ''}`
             : `Create concise poster copy in ${language} for this request: ${prompt}\nBrand (use only if relevant): ${brand || 'unspecified'}. ${imageBase64 ? 'The attached photos are the actual visual; describe only what is clearly visible. Do not invent an event, organization, role, name or outcome.' : ''}\nWrite a natural headline of at most 6 words and one or two complete sentences for the body, at most 35 English words or about 180 Khmer characters. The message must be readable at a glance on a phone. For a thank-you poster, thank the people mentioned in the brief and say why their presence mattered. Use natural Khmer when requested. This is finished public-facing copy, not instructions or a paraphrase of the request. Preserve exact supplied names and facts. Never invent achievements, discounts, contact details or claims. CTA must be empty unless the user explicitly asks readers to act.${attempt ? '\nYour previous answer was too long or copied the instruction. Rewrite it shorter and more specific.' : ''}`,
           images: imageBase64 ? [{ base64: imageBase64, mimeType: 'image/jpeg' }] : undefined,
           temperature: 0.7,
@@ -3081,13 +3084,13 @@ Return ONLY a single valid JSON object with this exact structure:
           && copy.headline.trim() && (productAd || copy.body.trim())
           && normalizeCopy(copy.body) !== normalizedRequest
           && !normalizeCopy(copy.body).includes(normalizedRequest)
-          && (productAd || copy.body.trim().length <= 260)) break;
+          && (productAd || copy.body.trim().length <= (detailedPoster ? 420 : 260))) break;
         copy = null;
       }
       if (!copy) {
         return res.status(502).json({ error: 'Could not create poster text. Please try again.' });
       }
-      return res.status(200).json({ headline: copy.headline.trim().slice(0, 80), body: copy.body.trim().slice(0, 260), cta: copy.cta.trim().slice(0, 60) });
+      return res.status(200).json({ headline: copy.headline.trim().slice(0, 80), body: copy.body.trim().slice(0, detailedPoster ? 420 : 260), cta: copy.cta.trim().slice(0, 60) });
     }
 
     if (action === 'promptWrite') {

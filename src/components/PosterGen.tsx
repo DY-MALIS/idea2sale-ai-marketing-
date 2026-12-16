@@ -301,7 +301,7 @@ const overlayPosterText = async (baseDataUrl: string, headline: string, body: st
           const margin = Math.round(w * 0.055);
           ctx.font = `500 ${Math.round(w * 0.033)}px ${posterFontFamily(bodyText)}`;
           const estimatedBodyLines = wrapCanvasText(ctx, bodyText, w - margin * 2).length;
-          const messageHeight = Math.max(360, Math.min(720,
+          const messageHeight = Math.max(520, Math.min(850,
             estimatedBodyLines * Math.round(w * 0.05) + (ctaText ? 120 : 45) + margin * 2));
           const photoHeight = h - messageHeight;
           const theme = layout === 'fresh'
@@ -649,6 +649,7 @@ interface PosterGenerationOptions {
   look?: string;
   useUploadedPhoto?: boolean;
   refreshCopy?: boolean;
+  writeCopy?: boolean;
 }
 
 interface PosterGenProps {
@@ -959,12 +960,12 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     }
   };
 
-  const writePosterCopy = async (prompt: string, imageBase64?: string, productAd = false): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
+  const writePosterCopy = async (prompt: string, imageBase64?: string, productAd = false, detailedPoster = false): Promise<Pick<PosterDetails, 'headline' | 'body' | 'cta'>> => {
     const copyResponse = await fetchImageGenerate({
       action: 'posterCopy', prompt, language,
       brand: posterDetails.brand,
       imageBase64,
-      ...(productAd ? { copyMode: 'productAd' } : {}),
+      ...(productAd ? { copyMode: 'productAd' } : detailedPoster ? { copyMode: 'detailedPoster' } : {}),
     });
     const copy = await copyResponse.json().catch(() => ({}));
     if (!copyResponse.ok) throw new Error(copy.error || 'Could not create poster text.');
@@ -1018,11 +1019,21 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       let baseImage = selectedPhotos.length
         ? await composePosterPhotos(selectedPhotos, Boolean(posterTextPrompt.trim() || requestedDetails.body.trim()))
         : '';
-      if (posterTextPrompt.trim() && (options.refreshCopy || lastWrittenPosterPromptRef.current !== posterTextPrompt.trim())) {
+      if (!options.writeCopy && posterTextPrompt.trim() && (options.refreshCopy || lastWrittenPosterPromptRef.current !== posterTextPrompt.trim())) {
         const copy = await writePosterCopy(posterTextPrompt.trim(), baseImage ? baseImage.split(',')[1] : undefined);
         requestedDetails = { ...requestedDetails, ...copy };
         setPosterDetails(requestedDetails);
         lastWrittenPosterPromptRef.current = posterTextPrompt.trim();
+      }
+      if (options.writeCopy && requestedPrompt && !requestedDetails.body.trim()) {
+        const copy = await writePosterCopy(requestedPrompt, baseImage ? baseImage.split(',')[1] : undefined, false, true);
+        requestedDetails = {
+          ...requestedDetails,
+          headline: options.details?.headline?.trim() || copy.headline,
+          body: copy.body,
+          cta: options.details?.cta?.trim() || copy.cta,
+        };
+        setPosterDetails(requestedDetails);
       }
       if (!requestedDetails.headline.trim()) {
         if (!requestedPrompt && !baseImage) throw new Error('Describe the product or upload a product photo first.');
@@ -1103,6 +1114,10 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
     } catch (error: any) {
       if (profileVersion !== profileVersionRef.current) return;
       console.error(error);
+      if (options.writeCopy && /poster text|complete poster text/i.test(error?.message || '')) {
+        notify(error.message, 'error');
+        return;
+      }
       if (error?.name === 'AbortError') {
         notify(
           language === 'km'
@@ -1194,8 +1209,8 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
       setPosterDetails((current) => ({ ...current, ...automatedDetails }));
       setAutomationNotice(
         language === 'km'
-          ? `Agent បានរៀបចំ Poster សម្រាប់ ${automationRequest.platform} ហើយកំពុងបង្កើត headline និង CTA លើផ្ទាំងផ្សព្វផ្សាយ។`
-          : `The agent prepared a ${automationRequest.platform} poster with a headline and CTA.`,
+          ? `Agent កំពុងសរសេរអត្ថបទពេញលេញ និងបង្កើត Poster សម្រាប់ ${automationRequest.platform}។`
+          : `The agent is writing complete copy and creating a ${automationRequest.platform} poster.`,
       );
       onAutomationConsumed?.(automationRequest.id);
       void handleGeneratePoster({
@@ -1203,6 +1218,7 @@ const PosterGen: React.FC<PosterGenProps> = ({ automationRequest, onAutomationCo
         details: automatedDetails,
         aspectRatio: automationRequest.aspectRatio,
         useUploadedPhoto: false,
+        writeCopy: true,
       });
       return;
     }
