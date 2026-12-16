@@ -74,7 +74,7 @@ describe('Gemini Live browser connection', () => {
       }] }],
       inputAudioTranscription: {},
       realtimeInputConfig: {
-        automaticActivityDetection: { endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', silenceDurationMs: 300 },
+        automaticActivityDetection: { endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', silenceDurationMs: 1100 },
       },
       sessionResumption: {},
     } });
@@ -98,12 +98,18 @@ describe('Gemini Live browser connection', () => {
     socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: audioData } }] } } }) });
     await Promise.resolve();
     expect(onAudioStart).toHaveBeenCalledOnce();
+    processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(1024).fill(0.25) } });
+    expect(sent).toHaveLength(4); // The speaker's own voice must not enter the microphone stream.
     socket.onmessage({ data: JSON.stringify({ serverContent: { turnComplete: true } }) });
     await Promise.resolve();
     expect(onPlaybackComplete).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1200);
     sources[0].onended();
     expect(onPlaybackComplete).toHaveBeenCalledOnce();
+    (playbackContext as any).currentTime = 0.2;
+    processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(1024).fill(0.25) } });
+    expect(sent).toHaveLength(4); // Wait for the room echo after playback.
+    (playbackContext as any).currentTime = 0.46;
     processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(1024).fill(0.25) } });
     expect(sent[4].realtimeInput.audio).toMatchObject({ mimeType: 'audio/pcm;rate=16000', data: expect.any(String) });
     const streamedSamples = [sent[3], sent[4]].reduce((count, message) => (
@@ -119,6 +125,13 @@ describe('Gemini Live browser connection', () => {
     vi.advanceTimersByTime(1200);
     sources[1].onended();
     expect(onPlaybackComplete).toHaveBeenCalledTimes(2);
+    socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: audioData } }] } } }) });
+    await Promise.resolve();
+    session.stopTalking();
+    expect(sources[2].stop).toHaveBeenCalledOnce();
+    socket.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: audioData } }] } } }) });
+    await Promise.resolve();
+    expect(sources).toHaveLength(3); // Ignore the rest of the interrupted answer.
     session.close();
     expect(track.stop).toHaveBeenCalledOnce();
   });
